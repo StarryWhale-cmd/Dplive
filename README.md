@@ -1,6 +1,6 @@
 # Dplive
 
-Dplive 是同一个项目的双端版本：**Dplive 桌面版**（Windows，Electron + Live2D）和 **Dplive 手机版**（Android，Unity + Live2D Cubism SDK）。两端共享同一套剧情/聊天/多人剧场数据格式，模型不随仓库分发，APIKey 由用户自填。
+Dplive 是一个由 **Live2D 模型驱动**的桌宠程序，包含两个端：**Dplive 桌面版**（Windows，Electron + Live2D）和 **Dplive 手机版**（Android，Unity + Live2D Cubism SDK）。两端共享同一套剧情/聊天/多人剧场数据格式；模型不随仓库分发，APIKey 由用户自填。
 
 > 本仓库为干净公开仓库；**不包含任何皮套/模型、贴图、APIKey、用户聊天/设置数据、测试截图/日志或构建产物**。模型请自行从作者发布页获取并遵守作者授权。
 
