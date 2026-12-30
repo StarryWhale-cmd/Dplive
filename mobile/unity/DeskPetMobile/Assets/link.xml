@@ -1,0 +1,7 @@
+<linker>
+  <!-- GBK 文件名探测依赖 CodePages，Android IL2CPP 需要显式保留 -->
+  <assembly fullname="System.Text.Encoding.CodePages" preserve="all"/>
+  <assembly fullname="mscorlib">
+    <type fullname="System.Text.Encoding" preserve="all"/>
+  </assembly>
+</linker>

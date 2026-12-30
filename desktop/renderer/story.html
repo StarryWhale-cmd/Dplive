@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>和她的傍晚</title>
+<style>
+  :root { --bg:#141822; --card:#1b2130; --line:rgba(255,255,255,.10); --txt:#e6eefc; --sub:#9fb0cc; --acc:#7fd4ff; --pink:#ff9fc6; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font:14px/1.7 system-ui, "Microsoft YaHei", sans-serif; user-select:none; overflow:hidden; }
+  #wrap { display:flex; flex-direction:column; height:100%; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:10px 12px; background:linear-gradient(180deg,#1e2638,#1a2130);
+    border-bottom:1px solid var(--line); cursor:move; }
+  header .title { font-size:13px; letter-spacing:.5px; color:var(--sub); }
+  header .title b { color:var(--txt); font-weight:600; }
+  header button { border:1px solid var(--line); background:#232c40; color:var(--txt);
+    border-radius:8px; padding:3px 10px; font:12px system-ui; cursor:pointer; }
+  header button:hover { background:#2b3650; }
+  #main { flex:1; padding:18px 20px; display:flex; flex-direction:column; gap:14px; overflow:auto; }
+  #sceneno { font-size:11px; color:var(--sub); letter-spacing:2px; }
+  #text { font-size:15px; line-height:1.9; min-height:120px; white-space:pre-wrap; }
+  #choices { display:flex; flex-direction:column; gap:8px; margin-top:auto; }
+  #choices button { text-align:left; border:1px solid var(--line); background:var(--card);
+    color:var(--txt); border-radius:10px; padding:9px 12px; font:13.5px/1.5 system-ui; cursor:pointer; transition:.15s; }
+  #choices button:hover { border-color:var(--acc); background:#1f2a3d; transform:translateX(2px); }
+  footer { padding:8px 14px; border-top:1px solid var(--line); display:flex; justify-content:space-between;
+    font-size:11px; color:var(--sub); }
+  #dots span { display:inline-block; width:6px; height:6px; border-radius:50%; background:#2c3a52; margin-right:5px; }
+  #dots span.on { background:var(--acc); }
+  .fade { animation: fade .35s ease both; }
+  @keyframes fade { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header id="bar">
+    <span class="title"><b>和她的傍晚</b> · 短篇</span>
+    <span>
+      <button id="btnRestart">重新开始</button>
+      <button id="btnClose">关闭</button>
+    </span>
+  </header>
+  <div id="main">
+    <div id="sceneno"></div>
+    <div id="text"></div>
+    <div id="choices"></div>
+  </div>
+  <footer>
+    <span id="bond">羁绊 +0</span>
+    <span id="dots"></span>
+  </footer>
+</div>
+<script>
+(function () {
+  const KEY = 'pet.story.v1';
+  const NODES = {
+    s1: {
+      text: '你推开门的时候，她正背对着你，踮脚擦着桌子。\n听到声音，她回过头，围裙上沾着一点面粉。\n\n「你回来啦。」',
+      choices: [
+        { label: '「今天也很可爱。」', bond: 3, expr: '脸红', say: '诶…突然说这个干嘛啦。', next: 's2' },
+        { label: '「今天在家做什么了？」', bond: 2, expr: '屑屑眼', say: '擦桌子、看窗外，还有…等你。', next: 's2' },
+        { label: '安安静静坐到她旁边', bond: 1, expr: '', say: '……嗯，这样也挺好的。', next: 's2' }
+      ]
+    },
+    s2: {
+      text: '她把抹布叠好，靠到窗边。\n\n「你看，那朵云像不像一头鲸鱼？」\n她指着窗外，尾巴轻轻晃了一下。',
+      choices: [
+        { label: '「像，而且和你一样。」', bond: 3, expr: '爱心眼', say: '和、和我一样是什么啦！', next: 's3' },
+        { label: '认真听她讲那朵云', bond: 2, expr: '', say: '它好像要游走了…', next: 's3' },
+        { label: '一起看窗外发呆', bond: 1, expr: '', say: '……', next: 's3' }
+      ]
+    },
+    s3: {
+      text: '天慢慢暗下来。她端来一杯热茶，小心翼翼地放在你手边。\n\n「烫，慢点喝。」',
+      choices: [
+        { label: '「谢谢。」', bond: 2, expr: '', say: '嘿嘿。', next: 's4' },
+        { label: '伸手摸摸她的头', bond: 3, expr: '＞＜', say: '唔…只、只准摸一下哦。', next: 's4' }
+      ]
+    },
+    s4: {
+      text: '茶喝到一半，她打了个小小的哈欠，靠在桌边看你。\n\n「你还要忙多久呀？」',
+      choices: [
+        { label: '「再陪我听一首歌吧。」', bond: 2, expr: '', say: '嗯！就一首。', next: 'end' },
+        { label: '「你先去休息吧。」', bond: 1, expr: '屑屑眼', say: '那…你也别太晚。', next: 'end' }
+      ]
+    }
+  };
+  const ENDINGS = {
+    good: {
+      text: '一首歌还没放完，她就靠着你的胳膊睡着了。\n呼吸很轻，尾巴搭在你手边。\n\n你决定今晚就这样再坐一会儿。\n\n—— 结局：一起发呆 ——'
+    },
+    normal: {
+      text: '她把杯子收走，站在门口朝你摆摆手。\n\n「那我先去睡啦，明天见。」\n\n—— 结局：明天见 ——'
+    }
+  };
+
+  const elText = document.getElementById('text');
+  const elChoices = document.getElementById('choices');
+  const elScene = document.getElementById('sceneno');
+  const elBond = document.getElementById('bond');
+  const elDots = document.getElementById('dots');
+  const ORDER = ['s1', 's2', 's3', 's4'];
+  const TOTAL = ORDER.length;
+
+  let st = { node: 's1', score: 0, done: false };
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o && o.node) st = Object.assign(st, o);
+    }
+  } catch (e) { /* ignore */ }
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ } }
+  function effect(p) { try { if (window.storyApi) window.storyApi.effect(p); } catch (e) { /* ignore */ } }
+
+  function typeText(text, cb) {
+    elText.classList.remove('fade');
+    void elText.offsetWidth;
+    elText.classList.add('fade');
+    elText.textContent = '';
+    let i = 0;
+    (function tick() {
+      if (i >= text.length) { if (cb) cb(); return; }
+      elText.textContent = text.slice(0, i + 2);
+      i += 2;
+      setTimeout(tick, 18);
+    })();
+  }
+
+  function renderDots() {
+    const idx = st.done ? TOTAL : (ORDER.indexOf(st.node) + 1 || 1);
+    elDots.innerHTML = ORDER.map(function (_, i) {
+      return '<span class="' + (i < idx ? 'on' : '') + '"></span>';
+    }).join('');
+  }
+
+  function renderEnding() {
+    const good = st.score >= 9;
+    const e = good ? ENDINGS.good : ENDINGS.normal;
+    st.done = true;
+    save();
+    elScene.textContent = '结局';
+    renderDots();
+    elChoices.innerHTML = '';
+    typeText(e.text, function () {
+      var b1 = document.createElement('button');
+      b1.textContent = '再看看这段故事';
+      b1.onclick = function () { st = { node: 's1', score: 0, done: false }; save(); renderNode(); };
+      var b2 = document.createElement('button');
+      b2.textContent = '关掉窗口';
+      b2.onclick = function () { closeWin(); };
+      elChoices.appendChild(b1);
+      elChoices.appendChild(b2);
+      effect({ say: good ? '唔…晚安。' : '明天见。', expr: good ? '爱心眼' : '' });
+    });
+  }
+
+  function renderNode() {
+    var node = NODES[st.node];
+    if (!node) { renderEnding(); return; }
+    elScene.textContent = '第 ' + (ORDER.indexOf(st.node) + 1) + ' / ' + TOTAL + ' 段';
+    elBond.textContent = '羁绊 +' + st.score;
+    renderDots();
+    elChoices.innerHTML = '';
+    typeText(node.text, function () {
+      node.choices.forEach(function (c) {
+        var b = document.createElement('button');
+        b.textContent = c.label;
+        b.onclick = function () {
+          st.score += c.bond || 0;
+          st.node = c.next;
+          save();
+          elBond.textContent = '羁绊 +' + st.score;
+          effect({ bond: c.bond || 0, expr: c.expr, say: c.say });
+          if (c.next === 'end') renderEnding(); else renderNode();
+        };
+        elChoices.appendChild(b);
+      });
+    });
+  }
+
+  function closeWin() { try { if (window.storyApi) window.storyApi.close(); } catch (e) { /* ignore */ } }
+
+  document.getElementById('btnClose').addEventListener('click', closeWin);
+  document.getElementById('btnRestart').addEventListener('click', function () {
+    st = { node: 's1', score: 0, done: false };
+    save();
+    renderNode();
+  });
+
+  var bar = document.getElementById('bar');
+  var dragging = false, lx = 0, ly = 0;
+  bar.addEventListener('pointerdown', function (e) {
+    if (e.target.tagName === 'BUTTON') return;
+    dragging = true; lx = e.screenX; ly = e.screenY;
+    try { bar.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  bar.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    var dx = e.screenX - lx, dy = e.screenY - ly;
+    lx = e.screenX; ly = e.screenY;
+    try { if (window.storyApi) window.storyApi.drag(dx, dy); } catch (err) { /* ignore */ }
+  });
+  bar.addEventListener('pointerup', function () { dragging = false; });
+
+  if (st.done) { elScene.textContent = '结局'; renderEnding(); }
+  else renderNode();
+})();
+</script>
+</body>
+</html>

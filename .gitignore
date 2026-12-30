@@ -1,0 +1,49 @@
+# 本仓库公开内容排除：模型/Key/本地配置/构建产物/测试证据/缓存
+node_modules/
+logs/
+debug/
+Logs/
+Library/
+Temp/
+Obj/
+Build/
+UserSettings/
+.vs/
+.userdata*/
+.npm-cache/
+_Dist/
+*.log
+*.tmp
+*.zip
+*.rar
+*.7z
+*.apk
+*.aab
+*.exe
+*.dll
+*.pak
+*.dmp
+settings.json
+settings.smoke.json
+.env
+备忘录.md
+pet-state.txt
+state-port.txt
+启动诊断.txt
+
+# 模型与贴图（授权禁止随仓库分发）
+*.moc3
+*.model3.json
+*.exp3.json
+*.motion3.json
+*.physics3.json
+assets/tex/
+mobile/**/Assets/Live2D/Cubism/Samples/Models/
+mobile/**/Assets/Live2D/Model/
+
+# 其它
+Thumbs.db
+.DS_Store
+
+# 手机端 Unity 插件需随源码发布（桌面端运行库 DLL 仍忽略）
+!mobile/**/*.dll
