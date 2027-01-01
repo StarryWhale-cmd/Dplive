@@ -13,7 +13,7 @@ const crypto = require('crypto');
 const ROOT = path.resolve(__dirname, '..');
 const RELEASE_ROOT = process.env.DPLIVE_RELEASE_DIR || 'D:\\Dplive-release';
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-const ARTIFACT = path.join(RELEASE_ROOT, 'artifacts', 'Dplive-桌面版-v0.1.0-win64.zip');
+const ARTIFACT = path.join(RELEASE_ROOT, 'artifacts', 'Dplive-桌面版-v0.1.1-win64.zip');
 const BUILD = path.join(RELEASE_ROOT, 'build', 'Dplive-桌面版');
 const STAGING_ROOT = path.join(RELEASE_ROOT, 'repo');
 const STAGING_DESKTOP = path.join(STAGING_ROOT, 'desktop');
@@ -248,7 +248,7 @@ function main() {
   const rootReadme = readText(path.join(STAGING_ROOT, 'README.md'));
   if (!rootReadme) fail('README: 缺少 staging 根 README');
   else {
-    ok(rootReadme.indexOf('Dplive-桌面版-v0.1.0-win64.zip') >= 0, 'README: 缺桌面 zip 文件名');
+    ok(rootReadme.indexOf('Dplive-桌面版-v0.1.1-win64.zip') >= 0, 'README: 缺桌面 zip 文件名');
     ok(rootReadme.indexOf(zipSha) >= 0, 'README: 桌面 zip SHA256 与产物不一致');
     ok(rootReadme.indexOf(zipSizeStr + ' bytes') >= 0, 'README: 桌面 zip 大小与产物不一致');
     ok(rootReadme.indexOf('v' + PHONE.version) >= 0 && rootReadme.indexOf(PHONE.tag) >= 0, 'README: 手机版本不是 ' + PHONE.version);

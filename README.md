@@ -10,12 +10,12 @@ Dplive 是一个由 **Live2D 模型驱动**的桌宠程序，包含两个端：*
 
 | 版本 | 平台 | GitHub Release | 附件 | 说明 |
 |---|---|---|---|---|
-| **Dplive 桌面版 v0.1.0** | Windows 10/11 x64 | [release-0.1.0](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.0) | `Dplive-桌面版-v0.1.0-win64.zip` | 便携包：解压后双击 `Dplive.exe`；首次启动选择模型文件夹 |
+| **Dplive 桌面版 v0.1.1** | Windows 10/11 x64 | [release-0.1.1](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.1) | `Dplive-桌面版-v0.1.1-win64.zip` | 便携包：解压后双击 `Dplive.exe`；首次启动选择模型文件夹；v0.1.1 修复 rua 举手停留 |
 | **Dplive 手机版 v0.3.35** | Android 7+ | [release-0.3.35](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.3.35) | `DeskPet-release-0.3.35.apk` | 单 APK；已知输入框问题与临时办法见手机版说明 |
 
 - 桌面 zip：解压后目录内含 `Dplive.exe`、Electron 运行库、`resources/app/`、`使用前必读.txt`、`第三方声明与许可.txt`、`LICENSE.txt`、`版本信息.txt`。**不要单独拷走 exe 运行**（缺运行库无法启动）。
 - 手机 APK SHA256：`a9780e7559748323ba48d7f748ad8984b277b14561f8db9da20ad73c64dc29d3`（30,607,108 bytes）。
-- 桌面 zip SHA256：`b373eb1f30f2749dab847018a3c4040c83ded75b102d17cfe0e9d2320eb21369`（115,163,130 bytes）；Release 附件创建后以此为准。
+- 桌面 zip SHA256：`a32aa8a0dcf9a2cb6421b6a7e42363d689b04fb4f5187a72124906014178c0af`（115,159,977 bytes）；Release 附件创建后以此为准。
 
 ## 仓库结构
 
@@ -36,7 +36,7 @@ Dplive/
 
 ## 快速开始（桌面版）
 
-1. 从 [Release release-0.1.0](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.0) 下载 `Dplive-桌面版-v0.1.0-win64.zip` 并完整解压（不要直接在压缩包里运行）。
+1. 从 [Release release-0.1.1](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.1) 下载 `Dplive-桌面版-v0.1.1-win64.zip` 并完整解压（不要直接在压缩包里运行）。
 2. 双击 `Dplive.exe`。首次启动会弹出向导：选择包含 `model3.json` 的模型文件夹（模型需自备并遵守作者授权，仓库/Release 都不附带模型）。
 3. 右键桌宠打开设置；聊天/多人剧场等需要大模型 API 的功能请自行在设置里填写 APIKey（只保存在本机，不上传仓库）。
 4. 详细操作见 [desktop/使用说明.md](desktop/使用说明.md)、[desktop/README.md](desktop/README.md)；开发维护/踩坑见 [desktop/开发记录.md](desktop/开发记录.md)。

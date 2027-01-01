@@ -1751,7 +1751,7 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
     const eb = appSrc.indexOf('// ---------------- 鼠标交互 ----------------');
     const engineSrc = appSrc.slice(ea, eb);
 
-    const st = { said: [], exprs: [], motions: [], saved: 0, syncs: 0, cleared: 0 };
+    const st = { said: [], exprs: [], motions: [], motionCalls: [], saved: 0, syncs: 0, cleared: 0 };
     const params = ['panelEl', 'UIStore', 'say', 'loadExpression', 'resetExpression', 'model', 'autoMode',
       'manualExprs', 'dshPhase', 'SMILE_PRESETS', 'smileOn', 'smileValue', 'syncSwitches', 'clearSmile',
       'ensureExprLoaded', 'playAutoMotion', 'hoverSince', 'hoverReacted', 'headCenter', 'app',
@@ -1762,7 +1762,7 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
       (t) => { st.said.push(String(t)); },
       (name) => { st.exprs.push(String(name)); },
       () => { st.cleared++; },
-      { y: 700, height: 700 },
+      { y: 700, height: 700, motion: (name, idx, prio) => { st.motions.push(String(name)); st.motionCalls.push({ name: String(name), priority: prio }); return Promise.resolve(true); } },
       true,
       new Set(),
       'idle',
@@ -1772,7 +1772,7 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
       () => { st.syncs++; },
       () => { st.cleared++; },
       () => Promise.resolve([]),
-      (m) => { st.motions.push(String(m)); },
+      (m, idx, prio) => { st.motions.push(String(m)); st.motionCalls.push({ name: String(m), priority: prio }); },
       0, false,
       () => ({ x: 230, y: 420 }),
       { screen: { width: 460, height: 700 } },
@@ -1794,6 +1794,7 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
         getRelInfo: () => (ruaRel ? { start: ruaRel.start, side: ruaRel.side, t: performance.now() - ruaRel.start } : null),
         bumpRel: (ms) => { if (ruaRel) ruaRel.start -= ms; },
         forceTouch: () => { if (rua) { rua.travel = 200; rua.moveMs = 900; } },
+        forceRaise: () => { if (rua) { rua.travel = 20; rua.moveMs = 1300; } },
         hasGesture: () => gesture, PET_LINES, ACTION_MAP
       };`)(...args);
     } catch (e) {
@@ -1881,6 +1882,23 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
         api.ruaMaybeStart({ clientY: 300, screenX: 0, screenY: 0 });
         return api.isRua() === false;
       })());
+
+      // rua：抬手后松手，必须用 FORCE 优先级把“举手切默认手”放下来
+      // （回归：普通优先级 2 的当前动作会拒绝同优先级的收手动作，手一直停住）
+      st.motionCalls.length = 0;
+      api.ruaMaybeStart({ clientY: 100, screenX: 0, screenY: 0 });
+      if (api.getPending()) api.getPending().at -= 400;
+      api.ruaTrackMove(0, 0);
+      api.forceRaise();
+      api.applyInteractionOverlay(core);
+      ok('rua：摸到 1.2 秒会抬手', st.motionCalls.some(c => c.name === '默认手切举手'),
+        JSON.stringify(st.motionCalls));
+      api.ruaEnd();
+      api.bumpRel(520);
+      api.applyInteractionOverlay(core);
+      ok('rua：松手会强制优先级启动“举手切默认手”',
+        st.motionCalls.some(c => c.name === '举手切默认手' && c.priority === 3),
+        JSON.stringify(st.motionCalls));
 
       // 5) 甩晕写参数
       vals.ParamAngleZ = 0;

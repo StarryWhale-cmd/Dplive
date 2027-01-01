@@ -5877,6 +5877,18 @@ function slowMotion(ms, val) {
   slowVal = val;
 }
 
+// 成对过渡动作（默认手↔举手、竖手指/狗尾草等）用 FORCE 优先级启动：
+// 库的 MotionManager 在普通优先级(2)进行中时会拒绝另一个普通优先级动作，
+// 导致“举手切默认手”被当前“默认手切举手”拦下，手一直停在举起状态。
+const MOTION_PRIORITY_FORCE = 3;
+function playTransitionMotion(name) {
+  if (!model || !name) return;
+  try {
+    const p = model.motion(name, undefined, MOTION_PRIORITY_FORCE);
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch { /* ignore */ }
+}
+
 function smoothstep(a, b, x) {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -7146,7 +7158,7 @@ function applyInteractionOverlay(core) {
     if (!ruaArmRaised && rua.moveMs >= 1200) {
       ruaArmRaised = true;
       slowMotion(2200, 0.55);                 // 抬手放慢
-      try { if (model) model.motion('默认手切举手').catch(() => {}); } catch { /* ignore */ }
+      playTransitionMotion('默认手切举手');
     }
   } else {
     // 松手：头弹簧回正（临界阻尼），回完就不再写
@@ -7210,7 +7222,7 @@ function applyInteractionOverlay(core) {
       if (ruaArmRaised && t >= 500) {
         ruaArmRaised = false;
         slowMotion(2400, 0.42);
-        try { if (model) model.motion('举手切默认手').catch(() => {}); } catch { /* ignore */ }
+        playTransitionMotion('举手切默认手');
       }
       if (t >= 2800) {
         ruaRel = null;
@@ -11648,7 +11660,7 @@ function playGestureChain(names, stepMs = 700) {
   const total = names.length * stepMs + 400;
   motionBusyUntil = now + total;
   names.forEach((n, i) => {
-    setTimeout(() => { if (model) model.motion(n).catch(() => {}); }, i * stepMs);
+    setTimeout(() => { playTransitionMotion(n); }, i * stepMs);
   });
   setTimeout(() => {
     if (autoMode && !manualMotion) playIdle();
@@ -12125,7 +12137,7 @@ function applyDshState(st) {
       talkingPose = true;
       clearPose();
       poseBaseline = snapshotParams(core);
-      model.motion('默认手切举手').catch(() => {});
+      playTransitionMotion('默认手切举手');
     }
     const ms = Math.max(1200, Math.min(4000, Number(st.ms) || 2000));
     dshSpeakTimer = setTimeout(() => {
@@ -12188,7 +12200,7 @@ function finishSpeaking() {
     if (manualMotion) return;
     clearPose();
     // 得播"放下"的过渡动作，光切 Idle 是放不下来的（手臂参数没人写）
-    model.motion('举手切默认手').catch(() => {});
+    playTransitionMotion('举手切默认手');
   }
 }
 

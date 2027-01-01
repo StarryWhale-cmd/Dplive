@@ -1,6 +1,6 @@
 {
   "name": "dplive-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Dplive 桌面版 —— Live2D 大肥鱼，反映 DSH 运行状态",
   "main": "main.js",
