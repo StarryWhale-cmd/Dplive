@@ -155,7 +155,10 @@ namespace DeskPet
                 return 0f;
             }
 
-            var seconds = SpeechTiming.SecondsForText(quoted, _rate);
+            var settings = SettingsStore.Current;
+            var seconds = SpeechTiming.StorySecondsForText(quoted, _rate,
+                settings != null && settings.talkFixedOn,
+                settings != null ? settings.talkFixedSec : SpeechTiming.TalkFixedDefaultSec);
             return Speak(quoted, seconds);
         }
 

@@ -985,14 +985,16 @@ namespace DeskPet.Story
             var exp = StoryExpressions();
             if (exp == null) return;
             if (_runner.HasExpr) exp.SetStoryExpression(_runner.Expr);
-            else exp.ClearStoryExpression();
+            else exp.ClearStoryExpression(false);
         }
+
+        private const float StoryChoiceEndingFlashSeconds = 2.5f;
 
         private void FlashStoryExpression(string expression)
         {
             if (string.IsNullOrEmpty(expression)) return;
             var exp = StoryExpressions();
-            if (exp != null) exp.FlashStoryExpression(expression, 2.5f);
+            if (exp != null) exp.FlashStoryExpression(expression, StoryChoiceEndingFlashSeconds);
         }
 
         private void StopStorySpeech()
@@ -2854,7 +2856,10 @@ namespace DeskPet.Story
                 _replyText.text = reply;
                 _replyText.enabled = true;
                 ApplyFontTo(_replyText, reply);
-                var seconds = SpeechTiming.SecondsForText(reply, SpeechRate());
+                var settings = SettingsStore.Current;
+                var seconds = SpeechTiming.StorySecondsForText(reply, SpeechRate(),
+                    settings != null && settings.talkFixedOn,
+                    settings != null ? settings.talkFixedSec : SpeechTiming.TalkFixedDefaultSec);
                 if (_replyTestOverrideSeconds > 0f)
                 {
                     seconds = _replyTestOverrideSeconds;

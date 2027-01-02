@@ -13,6 +13,7 @@ namespace DeskPet.Story
         private const float WbTopBarHeight = 292f;
         private const float WbBottomBarHeight = 124f;
         private const float WbCardGap = 18f;
+        private const float WbKeyboardBarHeight = 104f;
 
         private bool _workbenchOpen;
         private GameObject _workbenchRoot;
@@ -58,6 +59,195 @@ namespace DeskPet.Story
         private InputField _workbenchLastFocusedInput;
         private float _workbenchLastKeyboardHeight = -1f;
         private readonly Dictionary<string, float> _workbenchCardTops = new Dictionary<string, float>(StringComparer.Ordinal);
+        private GameObject _workbenchKeyboardBar;
+        private RectTransform _workbenchKeyboardBarRect;
+        private InputField _workbenchToolbarInput;
+        private readonly HashSet<InputField> _workbenchTextInputs = new HashSet<InputField>();
+        private readonly Dictionary<InputField, WorkbenchInputSelection> _workbenchInputSelections =
+            new Dictionary<InputField, WorkbenchInputSelection>();
+        private float _workbenchImeHeightPx;
+        private float _workbenchNextImeProbeAt;
+        private float _workbenchTestImeHeight = -1f;
+        private float _workbenchLastToolbarLoggedY = -1f;
+        private StoryWorkbenchKeyboardHitArea _workbenchKeyboardHitArea;
+        private int _workbenchLastInputCaret = -1;
+        private int _workbenchLastInputAnchor = -1;
+        private int _workbenchLastInputFocus = -1;
+        private string _workbenchLastInputText;
+        private bool _workbenchLastToolbarActive;
+        private bool _workbenchFollowRequested;
+        private float _workbenchLastObservedContentY = -1f;
+
+        private struct WorkbenchInputSelection
+        {
+            public int Anchor;
+            public int Focus;
+            public int Caret;
+        }
+
+        private void RememberWorkbenchInputSelection(InputField input)
+        {
+            if (input == null) return;
+            var length = input.text != null ? input.text.Length : 0;
+            _workbenchInputSelections[input] = new WorkbenchInputSelection
+            {
+                Anchor = Mathf.Clamp(input.selectionAnchorPosition, 0, length),
+                Focus = Mathf.Clamp(input.selectionFocusPosition, 0, length),
+                Caret = Mathf.Clamp(input.caretPosition, 0, length)
+            };
+        }
+
+        private void RememberWorkbenchInputSelection(InputField input, int anchor, int focus, int caret)
+        {
+            if (input == null) return;
+            var length = input.text != null ? input.text.Length : 0;
+            _workbenchInputSelections[input] = new WorkbenchInputSelection
+            {
+                Anchor = Mathf.Clamp(anchor, 0, length),
+                Focus = Mathf.Clamp(focus, 0, length),
+                Caret = Mathf.Clamp(caret, 0, length)
+            };
+        }
+
+        private InputField RegisterWorkbenchTextInput(InputField input)
+        {
+            if (input == null) return null;
+            _workbenchTextInputs.Add(input);
+            var watcher = input.GetComponent<StoryWorkbenchInputWatcher>();
+            if (watcher == null) watcher = input.gameObject.AddComponent<StoryWorkbenchInputWatcher>();
+            watcher.Configure(input, RememberWorkbenchInputSelection, RequestWorkbenchInputFollow);
+            input.onValueChanged.AddListener(_ =>
+            {
+                if (input.isFocused) RememberWorkbenchInputSelection(input);
+                _workbenchFollowRequested = true;
+            });
+            return input;
+        }
+
+        private void RequestWorkbenchInputFollow(InputField input)
+        {
+            if (input == null || !_workbenchTextInputs.Contains(input)) return;
+            _workbenchFollowRequested = true;
+        }
+
+        private void ResetWorkbenchInputFollowState()
+        {
+            _workbenchLastFocusedInput = null;
+            _workbenchLastInputCaret = -1;
+            _workbenchLastInputAnchor = -1;
+            _workbenchLastInputFocus = -1;
+            _workbenchLastInputText = null;
+            _workbenchLastToolbarActive = false;
+            _workbenchFollowRequested = false;
+            _workbenchLastObservedContentY = -1f;
+        }
+
+        private bool IsWorkbenchTextInput(InputField input)
+        {
+            return input != null && _workbenchTextInputs.Contains(input);
+        }
+
+        public bool WorkbenchKeyboardBarVisibleForTest
+        {
+            get { return _workbenchKeyboardBar != null && _workbenchKeyboardBar.activeSelf; }
+        }
+
+        public RectTransform WorkbenchKeyboardBarForTest { get { return _workbenchKeyboardBarRect; } }
+
+        public void WorkbenchSetKeyboardHeightForTest(float pixels)
+        {
+            _workbenchTestImeHeight = pixels;
+            _workbenchImeHeightPx = pixels;
+        }
+
+        public float WorkbenchKeyboardBarYForTest
+        {
+            get { return _workbenchKeyboardBarRect != null ? _workbenchKeyboardBarRect.offsetMin.y : -1f; }
+        }
+
+        public string WorkbenchKeyboardBarTextForTest(string name)
+        {
+            if (_workbenchKeyboardBar == null || string.IsNullOrEmpty(name)) return string.Empty;
+            var texts = _workbenchKeyboardBar.GetComponentsInChildren<Text>(true);
+            for (var i = 0; i < texts.Length; i++)
+            {
+                if (texts[i] != null && texts[i].transform.parent != null
+                    && texts[i].transform.parent.name == name) return texts[i].text;
+            }
+            return string.Empty;
+        }
+
+        public bool WorkbenchKeyboardButtonExistsForTest(string name)
+        {
+            return FindWorkbenchKeyboardButton(name) != null;
+        }
+
+        public void ClickWorkbenchKeyboardButtonForTest(string name)
+        {
+            var button = FindWorkbenchKeyboardButton(name);
+            if (button != null) button.InvokeForTest();
+        }
+
+        public void WorkbenchFocusTextInputForTest(string name)
+        {
+            var input = FindWorkbenchInput(name);
+            if (input == null || !_workbenchTextInputs.Contains(input)) return;
+            _workbenchToolbarInput = input;
+            RememberWorkbenchInputSelection(input);
+            UpdateWorkbenchToolbarVisual();
+        }
+
+        public void WorkbenchFollowInputForTest(string name, float keyboardPixels)
+        {
+            WorkbenchSetKeyboardHeightForTest(keyboardPixels);
+            _workbenchImeHeightPx = keyboardPixels;
+            TryApplyWorkbenchPageReflow(false);
+            var input = FindWorkbenchInput(name);
+            if (input == null) return;
+            _workbenchToolbarInput = input;
+            RememberWorkbenchInputSelection(input);
+            UpdateWorkbenchToolbarVisual();
+            ResetWorkbenchInputFollowState();
+            UpdateWorkbenchInputFollow(input, true);
+        }
+
+        public bool WorkbenchCaretVisibleForTest(string name)
+        {
+            var input = FindWorkbenchInput(name);
+            return IsWorkbenchCaretVisible(input);
+        }
+
+        public int WorkbenchCachedSelectionCountForTest
+        {
+            get { return _workbenchInputSelections.Count; }
+        }
+
+        public int WorkbenchTextInputCountForTest
+        {
+            get { return _workbenchTextInputs.Count; }
+        }
+
+        public float WorkbenchContentYForTest
+        {
+            get { return _workbenchContent != null ? _workbenchContent.anchoredPosition.y : -1f; }
+        }
+
+        public void WorkbenchBlurTextInputForTest()
+        {
+            _workbenchToolbarInput = null;
+            UpdateWorkbenchToolbarVisual();
+        }
+
+        private StoryWorkbenchKeyboardButton FindWorkbenchKeyboardButton(string name)
+        {
+            if (_workbenchKeyboardBar == null || string.IsNullOrEmpty(name)) return null;
+            var buttons = _workbenchKeyboardBar.GetComponentsInChildren<StoryWorkbenchKeyboardButton>(true);
+            for (var i = 0; i < buttons.Length; i++)
+            {
+                if (buttons[i] != null && buttons[i].name == name) return buttons[i];
+            }
+            return null;
+        }
 
         private sealed class WorkbenchSheetItem
         {
@@ -178,9 +368,11 @@ namespace DeskPet.Story
         {
             var input = FindWorkbenchInput(name);
             if (input == null) return;
-            input.caretPosition = Mathf.Clamp(focus, 0, input.text.Length);
-            input.selectionAnchorPosition = Mathf.Clamp(anchor, 0, input.text.Length);
-            input.selectionFocusPosition = Mathf.Clamp(focus, 0, input.text.Length);
+            var length = input.text != null ? input.text.Length : 0;
+            input.caretPosition = Mathf.Clamp(focus, 0, length);
+            input.selectionAnchorPosition = Mathf.Clamp(anchor, 0, length);
+            input.selectionFocusPosition = Mathf.Clamp(focus, 0, length);
+            RememberWorkbenchInputSelection(input);
         }
 
         public int WorkbenchInputSelectionStartForTest(string name)
@@ -322,6 +514,12 @@ namespace DeskPet.Story
             StoryFlow.ApplyOrientation(false);
             _workbenchLastFocusedInput = null;
             _workbenchLastKeyboardHeight = -1f;
+            _workbenchInputSelections.Clear();
+            _workbenchTextInputs.Clear();
+            _workbenchToolbarInput = null;
+            _workbenchImeHeightPx = 0f;
+            _workbenchNextImeProbeAt = 0f;
+            ResetWorkbenchInputFollowState();
             RebuildWorkbenchCards(false);
             ValidateWorkbenchNow();
             Debug.Log("CI_WORKBENCH open single=" + single + " copy=" + _workbenchCopy
@@ -401,6 +599,16 @@ namespace DeskPet.Story
             CloseWorkbenchPageViewer();
             _workbenchPageReflowPending = false;
             ClearWorkbenchHistory();
+            if (_workbenchKeyboardHitArea != null)
+            {
+                DestroyObject(_workbenchKeyboardHitArea.gameObject);
+                _workbenchKeyboardHitArea = null;
+            }
+            _workbenchInputSelections.Clear();
+            _workbenchTextInputs.Clear();
+            _workbenchToolbarInput = null;
+            ResetWorkbenchInputFollowState();
+            UpdateWorkbenchToolbarVisual();
             if (_workbenchRoot != null) _workbenchRoot.SetActive(false);
             StoryFlow.ApplyOrientation(true);
             Debug.Log("CI_WORKBENCH close savedThisSession=" + _workbenchSavedThisSession
@@ -849,8 +1057,228 @@ namespace DeskPet.Story
             _workbenchScroll.viewport = viewportRect;
             _workbenchScroll.content = _workbenchContent;
             CreateVerticalScrollbar(_workbenchScroll, scrollRect, 32f, 6f, 8f, 8f);
+            EnsureWorkbenchKeyboardBar();
 
             _workbenchRoot.SetActive(false);
+        }
+
+        private void EnsureWorkbenchKeyboardBar()
+        {
+            if (_workbenchKeyboardBar != null || _workbenchRoot == null) return;
+            var go = new GameObject("WbKeyboardBar", typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_workbenchRoot.transform, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = new Vector2(0f, 0f);
+            rect.anchorMax = new Vector2(1f, 0f);
+            rect.pivot = new Vector2(0.5f, 0f);
+            rect.offsetMin = new Vector2(16f, WbBottomBarHeight + 8f);
+            rect.offsetMax = new Vector2(-16f, WbBottomBarHeight + 8f + WbKeyboardBarHeight);
+            var image = go.GetComponent<Image>();
+            image.sprite = UiSprites.RoundedRect(20, 2);
+            image.type = Image.Type.Sliced;
+            image.color = new Color(0.075f, 0.09f, 0.125f, 0.98f);
+            image.raycastTarget = false;
+            _workbenchKeyboardBar = go;
+            _workbenchKeyboardBarRect = rect;
+
+            CreateWorkbenchKeyboardButton("WbKbQuote", "「」", 0f, 0.24f, true,
+                () => InsertWorkbenchQuoteAtToolbar());
+            CreateWorkbenchKeyboardButton("WbKbCopy", "复制", 0.25f, 0.42f, false,
+                () => CopyWorkbenchToolbarSelection());
+            CreateWorkbenchKeyboardButton("WbKbCut", "剪切", 0.43f, 0.60f, false,
+                () => CutWorkbenchToolbarSelection());
+            CreateWorkbenchKeyboardButton("WbKbPaste", "粘贴", 0.61f, 0.78f, false,
+                () => PasteWorkbenchToolbarSelection());
+            CreateWorkbenchKeyboardButton("WbKbDone", "完成", 0.79f, 1f, false,
+                () => DismissWorkbenchKeyboard());
+            go.SetActive(false);
+        }
+
+        private void CreateWorkbenchKeyboardButton(string name, string text, float xMin, float xMax,
+            bool primary, Action onClick)
+        {
+            if (_workbenchKeyboardBarRect == null) return;
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(_workbenchKeyboardBarRect, false);
+            var rect = (RectTransform)go.transform;
+            rect.anchorMin = new Vector2(xMin, 0f);
+            rect.anchorMax = new Vector2(xMax, 1f);
+            rect.offsetMin = new Vector2(4f, 10f);
+            rect.offsetMax = new Vector2(-4f, -10f);
+            var image = go.GetComponent<Image>();
+            image.sprite = UiSprites.RoundedRect(18, 2);
+            image.type = Image.Type.Sliced;
+            image.raycastTarget = false;
+            var normal = primary
+                ? new Color(0.20f, 0.48f, 0.82f, 1f)
+                : new Color(1f, 1f, 1f, 0.10f);
+            var pressed = primary
+                ? new Color(0.16f, 0.39f, 0.68f, 1f)
+                : new Color(1f, 1f, 1f, 0.20f);
+            image.color = normal;
+            var label = CreateLabel(rect, text, primary ? 26 : 24, _workbenchFont(),
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            label.alignment = TextAnchor.MiddleCenter;
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.verticalOverflow = VerticalWrapMode.Truncate;
+            label.raycastTarget = false;
+            var button = go.AddComponent<StoryWorkbenchKeyboardButton>();
+            button.Configure(image, normal, pressed, onClick);
+        }
+
+        private void UpdateWorkbenchToolbarVisual()
+        {
+            if (_workbenchKeyboardBar == null) return;
+            var show = _workbenchOpen && _workbenchToolbarInput != null
+                && !(_workbenchTextRoot != null && _workbenchTextRoot.activeSelf)
+                && !WorkbenchSheetOpenForTest && !WorkbenchConfirmOpenForTest;
+            if (!show)
+            {
+                if (_workbenchKeyboardBar.activeSelf) _workbenchKeyboardBar.SetActive(false);
+                if (_workbenchKeyboardHitArea != null) _workbenchKeyboardHitArea.gameObject.SetActive(false);
+                return;
+            }
+            var keyboardPx = WorkbenchKeyboardHeightPixels();
+            var rootRect = _workbenchRoot != null ? (RectTransform)_workbenchRoot.transform : null;
+            var rootH = rootRect != null ? rootRect.rect.height : 0f;
+            var keyboardCanvas = keyboardPx > 1f && Screen.height > 0 && rootH > 0f
+                ? keyboardPx * (rootH / Screen.height) : 0f;
+            float safeBottom;
+            float safeTop;
+            ComputeWorkbenchInsets(out safeTop, out safeBottom);
+            var baseY = keyboardCanvas > 1f
+                ? keyboardCanvas + 8f
+                : WbBottomBarHeight + safeBottom + 8f;
+            var wasActive = _workbenchKeyboardBar.activeSelf;
+            _workbenchKeyboardBarRect.offsetMin = new Vector2(16f, baseY);
+            _workbenchKeyboardBarRect.offsetMax = new Vector2(-16f, baseY + WbKeyboardBarHeight);
+            if (!wasActive) _workbenchKeyboardBar.SetActive(true);
+            _workbenchKeyboardBar.transform.SetAsLastSibling();
+            EnsureWorkbenchKeyboardHitArea(_workbenchToolbarInput);
+            if (!wasActive || Mathf.Abs(_workbenchLastToolbarLoggedY - baseY) > 1f)
+            {
+                _workbenchLastToolbarLoggedY = baseY;
+                Debug.Log("CI_WORKBENCH_KB show px=" + keyboardPx.ToString("F0")
+                    + " canvas=" + keyboardCanvas.ToString("F0") + " y=" + baseY.ToString("F0")
+                    + " rootH=" + rootH.ToString("F0") + " screen=" + Screen.width + "x" + Screen.height);
+            }
+        }
+
+        private void EnsureWorkbenchKeyboardHitArea(InputField target)
+        {
+            if (target == null || _workbenchKeyboardBarRect == null) return;
+            if (_workbenchKeyboardHitArea == null
+                || _workbenchKeyboardHitArea.transform.parent != target.transform)
+            {
+                if (_workbenchKeyboardHitArea != null)
+                {
+                    DestroyObject(_workbenchKeyboardHitArea.gameObject);
+                    _workbenchKeyboardHitArea = null;
+                }
+                var go = new GameObject("WbKeyboardHitArea", typeof(RectTransform), typeof(Canvas),
+                    typeof(GraphicRaycaster), typeof(Image));
+                go.transform.SetParent(target.transform, false);
+                var canvas = go.GetComponent<Canvas>();
+                canvas.overrideSorting = true;
+                canvas.sortingOrder = 1000;
+                var image = go.GetComponent<Image>();
+                image.color = new Color(0f, 0f, 0f, 0.001f);
+                image.raycastTarget = true;
+                var hit = go.AddComponent<StoryWorkbenchKeyboardHitArea>();
+                hit.OnClick = OnWorkbenchKeyboardHitAreaClick;
+                _workbenchKeyboardHitArea = hit;
+            }
+            var rect = (RectTransform)_workbenchKeyboardHitArea.transform;
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(_workbenchKeyboardBarRect.rect.width, WbKeyboardBarHeight);
+            rect.position = _workbenchKeyboardBarRect.TransformPoint(_workbenchKeyboardBarRect.rect.center);
+            rect.SetAsLastSibling();
+            if (!_workbenchKeyboardHitArea.gameObject.activeSelf)
+            {
+                _workbenchKeyboardHitArea.gameObject.SetActive(true);
+            }
+        }
+
+        private void OnWorkbenchKeyboardHitAreaClick(PointerEventData eventData)
+        {
+            if (_workbenchKeyboardBar == null || !_workbenchKeyboardBar.activeSelf) return;
+            var names = new[] { "WbKbQuote", "WbKbCopy", "WbKbCut", "WbKbPaste", "WbKbDone" };
+            for (var i = 0; i < names.Length; i++)
+            {
+                var button = FindWorkbenchKeyboardButton(names[i]);
+                if (button == null) continue;
+                var rect = (RectTransform)button.transform;
+                if (RectTransformUtility.RectangleContainsScreenPoint(rect, eventData.position,
+                        eventData.pressEventCamera))
+                {
+                    button.InvokeForTest();
+                    return;
+                }
+            }
+        }
+
+        private float WorkbenchKeyboardHeightPixels()
+        {
+            if (_workbenchTestImeHeight >= 0f) return _workbenchTestImeHeight;
+            var now = Time.unscaledTime;
+            var wanted = TouchScreenKeyboard.visible || _workbenchImeHeightPx > 0.5f
+                || _workbenchToolbarInput != null;
+            if (now >= _workbenchNextImeProbeAt && wanted)
+            {
+                _workbenchNextImeProbeAt = now + 0.12f;
+                var px = AndroidImeHeightPixels();
+                if (px < 0f)
+                {
+                    var area = TouchScreenKeyboard.area;
+                    px = area.height > 1f ? area.height : 0f;
+                }
+                _workbenchImeHeightPx = px > 0.5f ? px : 0f;
+            }
+            return _workbenchImeHeightPx > 0.5f ? _workbenchImeHeightPx : 0f;
+        }
+
+        private float AndroidImeHeightPixels()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var version = new AndroidJavaClass("android.os.Build$VERSION"))
+                {
+                    if (version.GetStatic<int>("SDK_INT") < 30) return -1f;
+                }
+                using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var window = activity.Call<AndroidJavaObject>("getWindow"))
+                using (var decor = window.Call<AndroidJavaObject>("getDecorView"))
+                using (var insets = decor.Call<AndroidJavaObject>("getRootWindowInsets"))
+                {
+                    if (insets == null) return -1f;
+                    using (var type = new AndroidJavaClass("android.view.WindowInsets$Type"))
+                    {
+                        var imeType = type.CallStatic<int>("ime");
+                        using (var imeInsets = insets.Call<AndroidJavaObject>("getInsets", imeType))
+                        {
+                            if (imeInsets == null) return 0f;
+                            var imeBottom = imeInsets.Get<int>("bottom");
+                            var navType = type.CallStatic<int>("navigationBars");
+                            using (var navInsets = insets.Call<AndroidJavaObject>("getInsets", navType))
+                            {
+                                if (navInsets != null) imeBottom += navInsets.Get<int>("bottom");
+                            }
+                            return imeBottom;
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                return -1f;
+            }
+#else
+            return -1f;
+#endif
         }
 
         private void AddWorkbenchOutline(Button button, Color labelColor, Color borderColor)
@@ -886,6 +1314,13 @@ namespace DeskPet.Story
             if (_workbenchRoot == null || _workbenchContent == null || _workbenchDraft == null) return;
             var scroll = preserveScroll && _workbenchScroll != null
                 ? _workbenchScroll.verticalNormalizedPosition : 1f;
+            if (_workbenchKeyboardHitArea != null)
+            {
+                DestroyObject(_workbenchKeyboardHitArea.gameObject);
+                _workbenchKeyboardHitArea = null;
+            }
+            _workbenchInputSelections.Clear();
+            ResetWorkbenchInputFollowState();
             for (var i = _workbenchContent.childCount - 1; i >= 0; i--)
             {
                 DestroyObject(_workbenchContent.GetChild(i).gameObject);
@@ -902,6 +1337,9 @@ namespace DeskPet.Story
             _workbenchDragHighlightGo = null;
             _workbenchTitleInput = null;
             _workbenchGoodAtValue = null;
+            _workbenchTextInputs.Clear();
+            _workbenchToolbarInput = null;
+            UpdateWorkbenchToolbarVisual();
 
             var y = 16f;
             y = BuildWorkbenchChapterCard(y);
@@ -980,6 +1418,8 @@ namespace DeskPet.Story
             input.caretWidth = 2;
             input.customCaretColor = true;
             input.caretColor = new Color(0.85f, 0.92f, 1f, 1f);
+            // 使用 Unity 行内输入框（系统键盘保留、不显示原生全屏副本），光标/选区留在原文本框内。
+            input.shouldHideMobileInput = true;
 
             var textGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
             textGo.transform.SetParent(go.transform, false);

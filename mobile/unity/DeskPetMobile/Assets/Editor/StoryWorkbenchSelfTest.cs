@@ -173,6 +173,7 @@ namespace DeskPet.EditorTools
             RunWorkbench3BCases(report, workDir, builtin);
             RunWorkbenchPageLayoutCases(report, workDir, builtin);
             RunWorkbenchP2Cases(report, workDir, builtin);
+            RunWorkbenchOcclusionAndCacheCases(report, workDir, builtin);
             RunColorPresetUiCases(report, workDir, builtin);
         }
 
@@ -271,6 +272,58 @@ namespace DeskPet.EditorTools
                 view.ClickWorkbenchButtonForTest("WbEndingToggle_0");
                 var fieldsKept = view.WorkbenchDraftForTest.Endings[0].Title == "折叠改标题"
                     && view.WorkbenchInputForTest("WbEndingTitle_0") != null;
+
+                var noEndingQuoteButtons = view.WorkbenchButtonForTest("WbEndingTitleQuote_0") == null
+                    && view.WorkbenchButtonForTest("WbEndingSayQuote_0") == null
+                    && view.WorkbenchButtonForTest("WbEndingTextQuote_0") == null;
+                view.WorkbenchSetInputForTest("WbEndingTitle_0", "标题测试");
+                view.WorkbenchSetInputForTest("WbEndingSay_0", "台词测试");
+                view.WorkbenchSetInputForTest("WbEndingText_0", "正文测试");
+                view.WorkbenchFocusTextInputForTest("WbEndingTitle_0");
+                view.WorkbenchSetInputSelectionForTest("WbEndingTitle_0", 2, 2);
+                var endingTitleInput = view.WorkbenchInputForTest("WbEndingTitle_0");
+                if (endingTitleInput != null)
+                {
+                    endingTitleInput.caretPosition = 0;
+                    endingTitleInput.selectionAnchorPosition = 0;
+                    endingTitleInput.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                view.WorkbenchFocusTextInputForTest("WbEndingSay_0");
+                view.WorkbenchSetInputSelectionForTest("WbEndingSay_0", 2, 2);
+                var endingSayInput = view.WorkbenchInputForTest("WbEndingSay_0");
+                if (endingSayInput != null)
+                {
+                    endingSayInput.caretPosition = 0;
+                    endingSayInput.selectionAnchorPosition = 0;
+                    endingSayInput.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                view.WorkbenchFocusTextInputForTest("WbEndingText_0");
+                view.WorkbenchSetInputSelectionForTest("WbEndingText_0", 2, 2);
+                var endingTextInput = view.WorkbenchInputForTest("WbEndingText_0");
+                if (endingTextInput != null)
+                {
+                    endingTextInput.caretPosition = 0;
+                    endingTextInput.selectionAnchorPosition = 0;
+                    endingTextInput.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                var endingQuoteOk = noEndingQuoteButtons
+                    && view.WorkbenchDraftForTest.Endings[0].Title == "标题「」测试"
+                    && view.WorkbenchDraftForTest.Endings[0].Say == "台词「」测试"
+                    && view.WorkbenchDraftForTest.Endings[0].Text == "正文「」测试"
+                    && view.WorkbenchInputSelectionStartForTest("WbEndingTitle_0") == 3
+                    && view.WorkbenchInputSelectionStartForTest("WbEndingSay_0") == 3
+                    && view.WorkbenchInputSelectionStartForTest("WbEndingText_0") == 3;
+                Check(report, "workbenchEnding.keyboardToolbarQuote", endingQuoteOk,
+                    "noCardBtns=" + noEndingQuoteButtons
+                    + " title=" + view.WorkbenchDraftForTest.Endings[0].Title
+                    + " say=" + view.WorkbenchDraftForTest.Endings[0].Say
+                    + " text=" + view.WorkbenchDraftForTest.Endings[0].Text
+                    + " sel=" + view.WorkbenchInputSelectionStartForTest("WbEndingTitle_0")
+                    + "/" + view.WorkbenchInputSelectionStartForTest("WbEndingSay_0")
+                    + "/" + view.WorkbenchInputSelectionStartForTest("WbEndingText_0"));
 
                 // WbToggleAll 同时控制段落与结局；都展开才算全展开
                 var labelBeforeAll = view.WorkbenchButtonTextForTest("WbToggleAll");
@@ -513,16 +566,64 @@ namespace DeskPet.EditorTools
                 view.WorkbenchSetInputForTest("WbPageInput_0_0", "第一行\n第二行");
                 var pageInput = view.WorkbenchInputForTest("WbPageInput_0_0");
                 var multiLineOk = pageInput != null && pageInput.lineType == InputField.LineType.MultiLineNewline
-                    && draft.Nodes[0].Pages[0].Contains("\n");
+                    && pageInput.shouldHideMobileInput && draft.Nodes[0].Pages[0].Contains("\n");
                 view.ClickWorkbenchButtonForTest("WbAddPage_0_0");
                 view.WorkbenchSetInputForTest("WbPageInput_0_1", "第二屏");
+                view.WorkbenchSetKeyboardHeightForTest(360f);
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
+                var barAt360 = view.WorkbenchKeyboardBarYForTest;
+                var toolbarOk = view.WorkbenchKeyboardBarVisibleForTest
+                    && view.WorkbenchKeyboardButtonExistsForTest("WbKbQuote")
+                    && view.WorkbenchKeyboardButtonExistsForTest("WbKbCopy")
+                    && view.WorkbenchKeyboardButtonExistsForTest("WbKbCut")
+                    && view.WorkbenchKeyboardButtonExistsForTest("WbKbPaste")
+                    && view.WorkbenchKeyboardButtonExistsForTest("WbKbDone")
+                    && view.WorkbenchKeyboardBarTextForTest("WbKbQuote") == "「」"
+                    && view.WorkbenchButtonForTest("WbQuote_0_0") == null;
+                view.WorkbenchSetKeyboardHeightForTest(0f);
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
+                var barAt0 = view.WorkbenchKeyboardBarYForTest;
+                view.WorkbenchSetKeyboardHeightForTest(360f);
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
                 view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 0, 4);
-                view.ClickWorkbenchButtonForTest("WbQuote_0_0");
+                var pageInputLive = view.WorkbenchInputForTest("WbPageInput_0_0");
+                if (pageInputLive != null)
+                {
+                    pageInputLive.caretPosition = 0;
+                    pageInputLive.selectionAnchorPosition = 0;
+                    pageInputLive.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
                 var quoteText = draft.Nodes[0].Pages[0];
                 var quoteOk = quoteText.StartsWith("「") && quoteText.Contains("」")
                     && draft.Nodes[0].Pages.Count == 2;
-                Check(report, "workbenchUi.pagesMultiLineAndQuote", multiLineOk && quoteOk,
-                    "multi=" + multiLineOk + " pages=" + draft.Nodes[0].Pages.Count + " page0=" + quoteText);
+                view.WorkbenchSetInputForTest("WbPageInput_0_0", "第一行\n第二行");
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 3, 3);
+                var pageInputMid = view.WorkbenchInputForTest("WbPageInput_0_0");
+                if (pageInputMid != null)
+                {
+                    pageInputMid.caretPosition = 0;
+                    pageInputMid.selectionAnchorPosition = 0;
+                    pageInputMid.selectionFocusPosition = 0;
+                }
+                var undoBeforeQuote = view.WorkbenchUndoCountForTest;
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                var midQuoteOk = draft.Nodes[0].Pages[0] == "第一行「」\n第二行"
+                    && view.WorkbenchInputSelectionStartForTest("WbPageInput_0_0") == 4
+                    && view.WorkbenchInputCaretForTest("WbPageInput_0_0") == 4
+                    && view.WorkbenchUndoCountForTest == undoBeforeQuote + 1;
+                view.WorkbenchUndoForTest();
+                var undoQuoteOk = view.WorkbenchDraftForTest.Nodes[0].Pages[0] == "第一行\n第二行";
+                view.WorkbenchRedoForTest();
+                draft = view.WorkbenchDraftForTest;
+                var redoQuoteOk = draft.Nodes[0].Pages[0] == "第一行「」\n第二行";
+                var barAboveKeyboard = Screen.height <= 0 || barAt360 > barAt0;
+                Check(report, "workbenchUi.pagesMultiLineAndQuote",
+                    multiLineOk && toolbarOk && quoteOk && midQuoteOk && undoQuoteOk && redoQuoteOk && barAboveKeyboard,
+                    "multi=" + multiLineOk + " toolbar=" + toolbarOk + " pages=" + draft.Nodes[0].Pages.Count
+                    + " page0=" + quoteText + " mid=" + draft.Nodes[0].Pages[0] + " undo=" + undoQuoteOk
+                    + " redo=" + redoQuoteOk + " bar=" + barAt0 + "/" + barAt360);
 
                 // 选项：添加清 next、默认 end:good；label/bond/say。
                 var nextBeforeChoice = view.WorkbenchButtonTextForTest("WbNodeNext_0");
@@ -535,6 +636,61 @@ namespace DeskPet.EditorTools
                 var choiceFieldsOk = choice.Bond == 1 && choice.Say == "她的台词" && choice.Label == "选项A";
                 Check(report, "workbenchUi.choiceAddAndFields", choiceAddOk && choiceFieldsOk,
                     "add=" + choiceAddOk + " bond=" + choice.Bond + " next=" + choice.Next);
+                var noChoiceQuoteButtons = view.WorkbenchButtonForTest("WbChoiceLabelQuote_0_0") == null
+                    && view.WorkbenchButtonForTest("WbChoiceSayQuote_0_0") == null;
+                view.WorkbenchFocusTextInputForTest("WbChoiceLabel_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbChoiceLabel_0_0", 2, 2);
+                var choiceLabelInput = view.WorkbenchInputForTest("WbChoiceLabel_0_0");
+                if (choiceLabelInput != null)
+                {
+                    choiceLabelInput.caretPosition = 0;
+                    choiceLabelInput.selectionAnchorPosition = 0;
+                    choiceLabelInput.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbChoiceSay_0_0", 2, 2);
+                var choiceSayInput = view.WorkbenchInputForTest("WbChoiceSay_0_0");
+                if (choiceSayInput != null)
+                {
+                    choiceSayInput.caretPosition = 0;
+                    choiceSayInput.selectionAnchorPosition = 0;
+                    choiceSayInput.selectionFocusPosition = 0;
+                }
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbQuote");
+                var choiceQuoteOk = choice.Label == "选项「」A" && choice.Say == "她的「」台词"
+                    && view.WorkbenchInputSelectionStartForTest("WbChoiceLabel_0_0") == 3
+                    && view.WorkbenchInputSelectionStartForTest("WbChoiceSay_0_0") == 3;
+
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.WorkbenchSetInputForTest("WbChoiceSay_0_0", "我看看");
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbChoiceSay_0_0", 0, 1);
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbCopy");
+                var copied = GUIUtility.systemCopyBuffer ?? string.Empty;
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbChoiceSay_0_0", 3, 3);
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbPaste");
+                var pasteToolbarOk = copied.Contains("我") && choice.Say == "我看看我";
+                view.WorkbenchSetInputForTest("WbChoiceSay_0_0", "我看看");
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbChoiceSay_0_0", 0, 1);
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbCut");
+                var cutToolbarOk = choice.Say == "看看"
+                    && (GUIUtility.systemCopyBuffer ?? string.Empty).Contains("我");
+                view.WorkbenchBlurTextInputForTest();
+                view.WorkbenchFocusTextInputForTest("WbChoiceBond_0_0");
+                var numericToolbarHidden = !view.WorkbenchKeyboardBarVisibleForTest;
+                view.WorkbenchFocusTextInputForTest("WbChoiceSay_0_0");
+                view.ClickWorkbenchKeyboardButtonForTest("WbKbDone");
+                var doneHidesToolbar = !view.WorkbenchKeyboardBarVisibleForTest;
+                Check(report, "workbenchUi.keyboardToolbarQuoteClipboard",
+                    noChoiceQuoteButtons && choiceQuoteOk && pasteToolbarOk && cutToolbarOk
+                    && numericToolbarHidden && doneHidesToolbar,
+                    "noCardBtns=" + noChoiceQuoteButtons + " quote=" + choiceQuoteOk
+                    + " paste=" + pasteToolbarOk + " cut=" + cutToolbarOk
+                    + " numericHidden=" + numericToolbarHidden + " done=" + doneHidesToolbar
+                    + " label=" + choice.Label + " say=" + choice.Say + " clip=[" + copied + "]");
 
                 Canvas.ForceUpdateCanvases();
                 var exprBtn = view.WorkbenchButtonForTest("WbNodeExpr_0");
@@ -829,6 +985,154 @@ namespace DeskPet.EditorTools
                     view.RequestCloseWorkbenchForTest();
                     if (view.WorkbenchConfirmOpenForTest) view.WorkbenchConfirmForTest(true);
                 }
+                StoryImageLibrary.ClearCaches();
+            }
+        }
+
+        private static void RunWorkbenchOcclusionAndCacheCases(Report report, string workDir, StoryBook builtin)
+        {
+            SettingsStore.SetFilePathForTest(Path.Combine(workDir, "wb-occl-settings.json"));
+            SettingsStore.ResetToDefaults();
+            SettingsStore.Save();
+            StoryStorage.SetDataRootForTest(Path.Combine(workDir, "wb-occl-story"));
+            StoryStorage.TestFailStep = null;
+            StoryProgressStore.SetFilePathForTest(Path.Combine(workDir, "wb-occl-progress.json"));
+            StoryProgressStore.Clear();
+            StoryImageLibrary.SetRootForTest(Path.Combine(workDir, "wb-occl-lib"));
+            StoryImageLibrary.ClearCaches();
+            StoryJsonPicker.ResetTestHooks();
+            StoryBackgroundPicker.ResetTestHooks();
+            StoryImagePicker.ResetTestHooks();
+            StoryFonts.ClearCacheForTest();
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            StoryView view = null;
+            Text body = null;
+            Font font = null;
+            try
+            {
+                var library = StoryLibrary.Build(builtin, new List<UserStory>());
+                view = BuildUiView(out body, out font);
+                SetField(view, "_library", library);
+                SetField(view, "_builtinBook", builtin);
+                var evening = library.FindChapter(StoryLibraryConstants.BuiltinId, "evening");
+                Invoke(view, "StartChapter", evening, 0, null, false);
+                if (view.IsTyping) view.Advance();
+                view.OpenWorkbenchForTest();
+                view.ClickWorkbenchButtonForTest("WbNodeToggle_0");
+                var pageLines = new string[30];
+                for (var i = 0; i < pageLines.Length; i++) pageLines[i] = "第" + (i + 1) + "行内容" + (i % 3 == 0 ? "脚本" : "测试");
+                var longText = string.Join("\n", pageLines);
+                view.WorkbenchSetInputForTest("WbPageInput_0_0", longText);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 120f);
+                var topVisibleStart = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 0, 0);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 120f);
+                var topVisible = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                var topContentY = view.WorkbenchContentYForTest;
+                var midIndex = 0;
+                for (var i = 0; i < 15; i++) midIndex += pageLines[i].Length + 1;
+                midIndex += 2;
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", midIndex, midIndex);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 120f);
+                var midVisible = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                var midContentY = view.WorkbenchContentYForTest;
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", longText.Length, longText.Length);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 120f);
+                var bottomVisible = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                var bottomContentY = view.WorkbenchContentYForTest;
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", midIndex, midIndex);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 280f);
+                var tallKeyboardVisible = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 0, 0);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 280f);
+                var tallTopVisible = view.WorkbenchCaretVisibleForTest("WbPageInput_0_0");
+                view.WorkbenchFollowInputForTest("WbChoiceSay_0_0", 220f);
+                var switchVisible = view.WorkbenchCaretVisibleForTest("WbChoiceSay_0_0");
+                var occlusionOk = topVisibleStart && topVisible && midVisible && bottomVisible
+                    && tallKeyboardVisible && tallTopVisible && switchVisible
+                    && topContentY <= midContentY + 1f && midContentY <= bottomContentY + 1f;
+                Check(report, "workbenchUi.caretSafeAreaFollow", occlusionOk,
+                    "top=" + topVisibleStart + "/" + topVisible + " mid=" + midVisible
+                    + " bottom=" + bottomVisible + " tall=" + tallKeyboardVisible + "/" + tallTopVisible
+                    + " switch=" + switchVisible + " y=" + topContentY.ToString("F1") + "/"
+                    + midContentY.ToString("F1") + "/" + bottomContentY.ToString("F1"));
+
+                // 多行选区：点另一行但 X 落在旧选区范围时不应保留旧选区。
+                view.WorkbenchSetInputForTest("WbPageInput_0_0", "第一行内容\n第二行内容\n第三行内容");
+                view.SetWorkbenchNormalizedScrollForTest(1f);
+                view.WorkbenchFollowInputForTest("WbPageInput_0_0", 120f);
+                var pageInput = view.WorkbenchInputForTest("WbPageInput_0_0");
+                var watcher = pageInput != null ? pageInput.GetComponent<StoryWorkbenchInputWatcher>() : null;
+                var multiSelectOk = false;
+                if (pageInput != null && watcher != null && pageInput.textComponent != null)
+                {
+                    var textComp = pageInput.textComponent;
+                    float line0Top = 0f, line0Bottom = 0f, line0X = 0f, line1Top = 0f, line1Bottom = 0f, line1X = 0f;
+                    var haveLines = InputCaretMapping.TryGetCaretLineLocal(pageInput, 2, out line0Top, out line0Bottom, out line0X)
+                        && InputCaretMapping.TryGetCaretLineLocal(pageInput, 8, out line1Top, out line1Bottom, out line1X);
+                    if (haveLines)
+                    {
+                        var textRect = textComp.rectTransform;
+                        var canvas = textComp.canvas;
+                        var camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                            ? canvas.worldCamera : null;
+                        var line1Point = new Vector3(line1X, (line1Top + line1Bottom) * 0.5f, 0f);
+                        var line1Screen = RectTransformUtility.WorldToScreenPoint(camera,
+                            textRect.TransformPoint(line1Point));
+                        float line0X2 = 0f;
+                        InputCaretMapping.TryGetCaretLineLocal(pageInput, 2, out line0Top, out line0Bottom, out line0X2);
+                        var line0Point = new Vector3(line0X2, (line0Top + line0Bottom) * 0.5f, 0f);
+                        var line0Screen = RectTransformUtility.WorldToScreenPoint(camera,
+                            textRect.TransformPoint(line0Point));
+                        var line1Inside = watcher.IsPointInsideSelectionForTest(line1Screen, 0, 5);
+                        var line0Inside = watcher.IsPointInsideSelectionForTest(line0Screen, 0, 5);
+                        multiSelectOk = !line1Inside && line0Inside;
+                        if (!multiSelectOk)
+                        {
+                            Check(report, "workbenchUi.multilineSelectionHitDetail", false,
+                                "line1=" + line1Inside + " line0=" + line0Inside
+                                + " x=" + line0X2.ToString("F1") + "/" + line1X.ToString("F1")
+                                + " y=" + line0Top.ToString("F1") + "/" + line1Top.ToString("F1"));
+                        }
+                    }
+                }
+                Check(report, "workbenchUi.multilineSelectionHit", multiSelectOk,
+                    "ok=" + multiSelectOk + " watcher=" + (watcher != null));
+
+                // 重复重建后缓存/引用不累积；关闭清空。
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 1, 3);
+                var cacheBefore = view.WorkbenchCachedSelectionCountForTest;
+                for (var i = 0; i < 6; i++) view.RebuildWorkbenchAfterImageLibraryForTest();
+                var cacheAfter = view.WorkbenchCachedSelectionCountForTest;
+                var inputsAfter = view.WorkbenchTextInputCountForTest;
+                var rebuildOk = cacheBefore > 0 && cacheAfter == 0 && inputsAfter > 0
+                    && view.WorkbenchInputForTest("WbPageInput_0_0") != null
+                    && !view.WorkbenchKeyboardBarVisibleForTest;
+                Check(report, "workbenchUi.rebuildClearsSelectionCache", rebuildOk,
+                    "before=" + cacheBefore + " after=" + cacheAfter + " inputs=" + inputsAfter);
+
+                view.WorkbenchFocusTextInputForTest("WbPageInput_0_0");
+                view.WorkbenchSetInputSelectionForTest("WbPageInput_0_0", 0, 2);
+                view.RequestCloseWorkbenchForTest();
+                if (view.WorkbenchConfirmOpenForTest) view.WorkbenchConfirmForTest(true);
+                var closeCacheOk = !view.IsWorkbenchOpen && view.WorkbenchCachedSelectionCountForTest == 0
+                    && view.WorkbenchTextInputCountForTest == 0
+                    && !view.WorkbenchKeyboardBarVisibleForTest;
+                Check(report, "workbenchUi.closeClearsSelectionCache", closeCacheOk,
+                    "open=" + view.IsWorkbenchOpen + " cache=" + view.WorkbenchCachedSelectionCountForTest
+                    + " inputs=" + view.WorkbenchTextInputCountForTest);
+            }
+            finally
+            {
+                if (view != null && view.IsWorkbenchOpen)
+                {
+                    if (view.WorkbenchConfirmOpenForTest) view.WorkbenchConfirmForTest(true);
+                    view.RequestCloseWorkbenchForTest();
+                    if (view.WorkbenchConfirmOpenForTest) view.WorkbenchConfirmForTest(true);
+                }
+                if (view != null && view.gameObject != null) UnityEngine.Object.DestroyImmediate(view.gameObject);
+                if (body != null) UnityEngine.Object.DestroyImmediate(body.transform.root.gameObject);
                 StoryImageLibrary.ClearCaches();
             }
         }

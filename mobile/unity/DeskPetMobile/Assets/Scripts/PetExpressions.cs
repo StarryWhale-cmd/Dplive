@@ -132,6 +132,9 @@ namespace DeskPet
             new Dictionary<string, StoryPresetHold>();
         private float _storyPresetCleanupUntil;
         private bool _storyPresetMouthBusy;
+        private string _storyFlashPresetName = string.Empty;
+        private float _storyFlashPresetUntil;
+        private bool _storyFlashReplaceStoryExpr;
 
         public string StoryExpressionName { get { return _storyExprName; } }
         public string AutoName { get { return _autoName; } }
@@ -142,6 +145,12 @@ namespace DeskPet
             get { return !string.IsNullOrEmpty(_storyExprName) || !string.IsNullOrEmpty(_storyPresetName); }
         }
         public bool HasStoryPreset { get { return !string.IsNullOrEmpty(_storyPresetName); } }
+        public bool HasStoryFlashPreset
+        {
+            get { return !string.IsNullOrEmpty(_storyFlashPresetName) && ManualCleanupNow < _storyFlashPresetUntil; }
+        }
+        public string StoryFlashPresetNameForTest { get { return _storyFlashPresetName; } }
+        public bool HasStoryFlashPresetForTest { get { return HasStoryFlashPreset; } }
         public bool IsRuaReleasing { get { return _releasing; } }
 
         private sealed class ExprParam
@@ -264,6 +273,9 @@ namespace DeskPet
                 + " active=[" + string.Join(",", _activeExpressionIds) + "]"
                 + " ctrlIndex=" + (_controller != null ? _controller.CurrentExpressionIndex : -99)
                 + " ctrlEnabled=" + (_controller != null && _controller.enabled)
+                + " storyPreset=[" + _storyPresetName + "] flashPreset=[" + _storyFlashPresetName + "]"
+                + " flashPresetUntil=" + _storyFlashPresetUntil.ToString("F3")
+                + " flashReplaceStory=" + _storyFlashReplaceStoryExpr
                 + " auto=[" + _autoName + "] autoUntil=" + _autoUntil.ToString("F3"));
         }
 
@@ -291,6 +303,34 @@ namespace DeskPet
         {
             _cleanupClock = null;
         }
+
+        public bool SetExpressionParamsForTest(string expressionName, string[] ids, float[] values,
+            CubismParameterBlendMode[] blends)
+        {
+            if (_model == null || string.IsNullOrEmpty(expressionName) || !_names.Contains(expressionName)) return false;
+            if (ids == null || values == null || blends == null
+                || ids.Length != values.Length || ids.Length != blends.Length) return false;
+            var list = new List<ExprParam>();
+            for (var i = 0; i < ids.Length; i++)
+            {
+                var parameter = _model.Parameters.FindById(ids[i]);
+                if (parameter == null) return false;
+                list.Add(new ExprParam
+                {
+                    Id = ids[i],
+                    Parameter = parameter,
+                    Value = values[i],
+                    Blend = blends[i]
+                });
+            }
+            _exprCache[expressionName] = list;
+            return true;
+        }
+
+        public void ResetExpressionCacheForTest(string expressionName)
+        {
+            if (!string.IsNullOrEmpty(expressionName)) _exprCache.Remove(expressionName);
+        }
 #endif
 
         public int CurrentExpressionIndex
@@ -309,6 +349,7 @@ namespace DeskPet
             {
                 return _manualNames.Count > 0 || !string.IsNullOrEmpty(_storyExprName)
                     || !string.IsNullOrEmpty(_storyPresetName)
+                    || !string.IsNullOrEmpty(_storyFlashPresetName)
                     || _flashUntil > 0f
                     || (_controller != null && _controller.CurrentExpressionIndex >= 0);
             }
@@ -436,6 +477,9 @@ namespace DeskPet
             _storyExprName = string.Empty;
             _storyExprRaw = string.Empty;
             _storyPresetName = string.Empty;
+            _storyFlashPresetName = string.Empty;
+            _storyFlashPresetUntil = 0f;
+            _storyFlashReplaceStoryExpr = false;
             _smileOn = false;
             SelectedName = string.Empty;
             LogDiagnostics("bind");
@@ -906,6 +950,14 @@ namespace DeskPet
                 }
             }
 
+            StoryPresetHold hold;
+            if (_storyPresetCleanup.TryGetValue(id, out hold) && hold != null
+                && _storyPresetCleanupUntil > 0f && ManualCleanupNow < _storyPresetCleanupUntil
+                && !float.IsNaN(hold.Baseline) && !float.IsInfinity(hold.Baseline))
+            {
+                return hold.Baseline;
+            }
+
             return current;
         }
 
@@ -970,7 +1022,8 @@ namespace DeskPet
             var agg = new Dictionary<string, ExprAgg>();
             var applied = new HashSet<string>(StringComparer.Ordinal);
             var appliedOrder = new List<string>();
-            if (!string.IsNullOrEmpty(_storyExprName) && applied.Add(_storyExprName))
+            if (!string.IsNullOrEmpty(_storyExprName) && !_storyFlashReplaceStoryExpr
+                && applied.Add(_storyExprName))
             {
                 appliedOrder.Add(_storyExprName);
                 AccumulateExpression(agg, _storyExprName);
@@ -1026,16 +1079,27 @@ namespace DeskPet
             }
         }
 
-        private bool HasStoryPresetParams(string name)
+        private bool TryResolveStoryPresetParams(string name, out List<CustomPresetParam> values)
         {
+            values = null;
             if (string.IsNullOrEmpty(name) || _model == null) return false;
             var host = GetComponent<ModelHost>();
             if (host == null) host = GetComponentInParent<ModelHost>();
             var modelId = StoryPresetSupport.CurrentModelId(host);
             var paramIds = StoryPresetSupport.CurrentParamIds(host);
             if (paramIds == null || paramIds.Count == 0) paramIds = StoryPresetSupport.ParamIdsFromModel(_model);
-            List<CustomPresetParam> values;
             return StoryPresetSupport.TryResolveParams(name, modelId, paramIds, out values);
+        }
+
+        private bool HasStoryPresetParams(string name)
+        {
+            List<CustomPresetParam> values;
+            return TryResolveStoryPresetParams(name, out values);
+        }
+
+        private bool StoryFlashPresetStateActive()
+        {
+            return !string.IsNullOrEmpty(_storyFlashPresetName) || _storyFlashPresetUntil > 0f;
         }
 
         /// <summary>剧情持续表情层：独立于手动层；空字符串=清除，未知名字静默跳过；节点 expr 也支持 preset:名字。</summary>
@@ -1046,7 +1110,7 @@ namespace DeskPet
             {
                 if (_storyExprRaw.Length == 0 && string.IsNullOrEmpty(_storyExprName)
                     && string.IsNullOrEmpty(_storyPresetName)) return true;
-                ReleaseStoryPresetWrites();
+                if (!StoryFlashPresetStateActive()) ReleaseStoryPresetWrites();
                 _storyExprRaw = string.Empty;
                 _storyExprName = string.Empty;
                 _storyPresetName = string.Empty;
@@ -1067,8 +1131,11 @@ namespace DeskPet
                 {
                     if (_storyExprRaw == wanted && string.IsNullOrEmpty(_storyExprName)
                         && _storyPresetName == explicitName) return true;
-                    ReleaseStoryPresetWrites();
-                    ClearStoryPresetCleanupHold();
+                    if (!StoryFlashPresetStateActive())
+                    {
+                        ReleaseStoryPresetWrites();
+                        ClearStoryPresetCleanupHold();
+                    }
                     _storyExprRaw = wanted;
                     _storyExprName = string.Empty;
                     _storyPresetName = explicitName;
@@ -1077,7 +1144,11 @@ namespace DeskPet
                     return true;
                 }
                 var hadPreset = !string.IsNullOrEmpty(_storyPresetName);
-                ReleaseStoryPresetWrites();
+                if (!StoryFlashPresetStateActive())
+                {
+                    ReleaseStoryPresetWrites();
+                    ClearStoryPresetCleanupHold();
+                }
                 if (_storyExprRaw != wanted || hadPreset)
                 {
                     Debug.Log("CI_STORY_EXPR unknown=" + wanted);
@@ -1107,8 +1178,11 @@ namespace DeskPet
                 {
                     if (_storyExprRaw == wanted && string.IsNullOrEmpty(_storyExprName)
                         && _storyPresetName == wanted) return true;
-                    ReleaseStoryPresetWrites();
-                    ClearStoryPresetCleanupHold();
+                    if (!StoryFlashPresetStateActive())
+                    {
+                        ReleaseStoryPresetWrites();
+                        ClearStoryPresetCleanupHold();
+                    }
                     _storyExprRaw = wanted;
                     _storyExprName = string.Empty;
                     _storyPresetName = wanted;
@@ -1117,7 +1191,11 @@ namespace DeskPet
                     return true;
                 }
                 var hadPreset = !string.IsNullOrEmpty(_storyPresetName);
-                ReleaseStoryPresetWrites();
+                if (!StoryFlashPresetStateActive())
+                {
+                    ReleaseStoryPresetWrites();
+                    ClearStoryPresetCleanupHold();
+                }
                 if (_storyExprRaw != wanted || hadPreset)
                 {
                     Debug.Log("CI_STORY_EXPR unknown=" + wanted);
@@ -1131,8 +1209,11 @@ namespace DeskPet
 
             if (_storyExprName == resolved && _storyExprRaw == wanted
                 && string.IsNullOrEmpty(_storyPresetName)) return true;
-            ReleaseStoryPresetWrites();
-            ClearStoryPresetCleanupHold();
+            if (!StoryFlashPresetStateActive())
+            {
+                ReleaseStoryPresetWrites();
+                ClearStoryPresetCleanupHold();
+            }
             _storyExprRaw = wanted;
             _storyExprName = resolved;
             _storyPresetName = string.Empty;
@@ -1144,8 +1225,11 @@ namespace DeskPet
 
         private void IgnoreStoryWatermark(string raw, string name)
         {
-            ReleaseStoryPresetWrites();
-            ClearStoryPresetCleanupHold();
+            if (!StoryFlashPresetStateActive())
+            {
+                ReleaseStoryPresetWrites();
+                ClearStoryPresetCleanupHold();
+            }
             _storyExprRaw = raw ?? string.Empty;
             _storyExprName = string.Empty;
             _storyPresetName = string.Empty;
@@ -1155,9 +1239,26 @@ namespace DeskPet
 
         public void ClearStoryExpression()
         {
+            ClearStoryExpression(true);
+        }
+
+        /// <summary>clearFlashPreset=false 只清节点保持层，保留选项/结局正在闪的临时预设。</summary>
+        public void ClearStoryExpression(bool clearFlashPreset)
+        {
+            var hadTemp = !string.IsNullOrEmpty(_storyFlashPresetName) || _storyFlashPresetUntil > 0f;
             var hadStory = !string.IsNullOrEmpty(_storyExprRaw) || !string.IsNullOrEmpty(_storyExprName)
-                || !string.IsNullOrEmpty(_storyPresetName);
-            ReleaseStoryPresetWrites();
+                || !string.IsNullOrEmpty(_storyPresetName) || (clearFlashPreset && hadTemp);
+            if (clearFlashPreset)
+            {
+                if (hadTemp)
+                {
+                    Debug.Log("CI_EXPR story flash preset clear name=[" + _storyFlashPresetName + "]");
+                }
+                _storyFlashPresetName = string.Empty;
+                _storyFlashPresetUntil = 0f;
+                _storyFlashReplaceStoryExpr = false;
+            }
+            if (clearFlashPreset || !StoryFlashPresetStateActive()) ReleaseStoryPresetWrites();
             _storyExprRaw = string.Empty;
             _storyExprName = string.Empty;
             _storyPresetName = string.Empty;
@@ -1265,73 +1366,129 @@ namespace DeskPet
                     if (write == null) continue;
                     var parameter = _model.Parameters.FindById(pair.Key);
                     if (parameter == null) continue;
-                    if (Mathf.Abs(parameter.Value - write.Last) > 0.0001f) continue;
-                    if (IsStoryEyeParam(pair.Key) && StoryBlinkDrivingEye()) continue;
-                    if ((pair.Key == "ParamMouthOpenY" || pair.Key == "ParamMouthForm") && _storyPresetMouthBusy)
+                    var current = parameter.Value;
+                    if (Mathf.Abs(current - write.Last) > 0.0001f)
+                    {
+                        Debug.Log("CI_EXPR story preset release skip=" + pair.Key + " cur=" + current.ToString("F3")
+                            + " last=" + write.Last.ToString("F3") + " base=" + write.Baseline.ToString("F3"));
                         continue;
+                    }
                     var restore = write.Baseline;
                     if (float.IsNaN(restore) || float.IsInfinity(restore)) continue;
+                    if (IsStoryEyeParam(pair.Key) && StoryBlinkDrivingEye())
+                    {
+                        AddStoryPresetCleanupHold(pair.Key, restore, write.Last);
+                        Debug.Log("CI_EXPR story preset release skip=" + pair.Key + " blink cur=" + current.ToString("F3"));
+                        continue;
+                    }
+                    if ((pair.Key == "ParamMouthOpenY" || pair.Key == "ParamMouthForm") && _storyPresetMouthBusy)
+                    {
+                        AddStoryPresetCleanupHold(pair.Key, restore, write.Last);
+                        Debug.Log("CI_EXPR story preset release skip=" + pair.Key + " mouthbusy");
+                        continue;
+                    }
                     if (_bridge != null) _bridge.SetRaw(parameter, restore);
                     else parameter.Value = Mathf.Clamp(restore, parameter.MinimumValue, parameter.MaximumValue);
                     AddStoryPresetCleanupHold(pair.Key, restore, write.Last);
+                    Debug.Log("CI_EXPR story preset release restore=" + pair.Key + " cur=" + current.ToString("F3")
+                        + " base=" + restore.ToString("F3") + " last=" + write.Last.ToString("F3"));
                 }
             }
             _storyPresetWrites.Clear();
         }
 
         /// <summary>剧情节点 preset:名字 的最终覆盖层：只写数值参数；眼睛乘以当前值，口型忙碌时跳过嘴部两个参数。</summary>
-        private StoryPresetWrite TrackStoryPresetWrite(string id, CubismParameter parameter)
+        private StoryPresetWrite TrackStoryPresetWrite(string id, CubismParameter parameter, float? baselineOverride = null)
         {
             StoryPresetWrite record;
             if (_storyPresetWrites.TryGetValue(id, out record) && record != null)
             {
                 return record;
             }
-            var baseline = parameter.Value;
+            var baseline = baselineOverride.HasValue
+                && !float.IsNaN(baselineOverride.Value) && !float.IsInfinity(baselineOverride.Value)
+                ? baselineOverride.Value
+                : parameter.Value;
             if (float.IsNaN(baseline) || float.IsInfinity(baseline))
             {
                 baseline = parameter.DefaultValue;
             }
             record = new StoryPresetWrite { Baseline = baseline, Last = baseline };
             _storyPresetWrites[id] = record;
+            Debug.Log("CI_EXPR story preset track id=" + id + " base=" + baseline.ToString("F3"));
             return record;
         }
 
         public void ApplyStoryPresetFrame(bool mouthBusy)
         {
             _storyPresetMouthBusy = mouthBusy;
-            if (string.IsNullOrEmpty(_storyPresetName) || _model == null || _bridge == null)
+            var tempEnded = false;
+            if (!string.IsNullOrEmpty(_storyFlashPresetName) && ManualCleanupNow >= _storyFlashPresetUntil)
+            {
+                var expired = _storyFlashPresetName;
+                _storyFlashPresetName = string.Empty;
+                _storyFlashPresetUntil = 0f;
+                tempEnded = true;
+                Debug.Log("CI_EXPR story flash preset end name=[" + expired + "]");
+            }
+            if (_model == null || _bridge == null)
             {
                 ReleaseStoryPresetWrites();
                 ApplyStoryPresetCleanupHold(mouthBusy);
                 return;
             }
-            var host = GetComponent<ModelHost>();
-            if (host == null) host = GetComponentInParent<ModelHost>();
-            var modelId = StoryPresetSupport.CurrentModelId(host);
-            var paramIds = StoryPresetSupport.CurrentParamIds(host);
-            if (paramIds == null || paramIds.Count == 0) paramIds = StoryPresetSupport.ParamIdsFromModel(_model);
-            List<CustomPresetParam> values;
-            if (!StoryPresetSupport.TryResolveParams(_storyPresetName, modelId, paramIds, out values))
+            List<CustomPresetParam> nodeValues = null;
+            if (!string.IsNullOrEmpty(_storyPresetName))
+            {
+                TryResolveStoryPresetParams(_storyPresetName, out nodeValues);
+            }
+            List<CustomPresetParam> flashValues = null;
+            if (!string.IsNullOrEmpty(_storyFlashPresetName))
+            {
+                if (!TryResolveStoryPresetParams(_storyFlashPresetName, out flashValues))
+                {
+                    var missing = _storyFlashPresetName;
+                    _storyFlashPresetName = string.Empty;
+                    _storyFlashPresetUntil = 0f;
+                    tempEnded = true;
+                    Debug.Log("CI_EXPR story flash preset missing name=[" + missing + "]");
+                }
+            }
+            if (tempEnded)
+            {
+                // 先释放本轮剧情预设写入并恢复基线，再重新套节点普通表情，避免把临时预设值记成 composite 基线。
+                ReleaseStoryPresetWrites();
+                if (_storyFlashReplaceStoryExpr && _flashUntil <= 0f)
+                {
+                    _storyFlashReplaceStoryExpr = false;
+                    RefreshStoryComposite();
+                }
+            }
+            var merged = new List<CustomPresetParam>();
+            var mergedIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            MergeStoryPresetParams(merged, mergedIndex, nodeValues);
+            MergeStoryPresetParams(merged, mergedIndex, flashValues);
+            if (merged.Count == 0)
             {
                 ReleaseStoryPresetWrites();
                 ApplyStoryPresetCleanupHold(mouthBusy);
                 return;
             }
             var keep = new HashSet<string>(StringComparer.Ordinal);
-            for (var i = 0; i < values.Count; i++)
+            for (var i = 0; i < merged.Count; i++)
             {
-                if (values[i] != null && !string.IsNullOrEmpty(values[i].id)) keep.Add(values[i].id);
+                if (merged[i] != null && !string.IsNullOrEmpty(merged[i].id)) keep.Add(merged[i].id);
             }
-            if (_storyPresetCleanup.Count > 0)
+            var keptBaselines = new Dictionary<string, float>(StringComparer.Ordinal);
+            if (_storyPresetCleanup.Count > 0 && _storyPresetCleanupUntil > 0f
+                && ManualCleanupNow < _storyPresetCleanupUntil)
             {
-                var owned = new List<string>();
-                foreach (var key in _storyPresetCleanup.Keys)
+                foreach (var pair in _storyPresetCleanup)
                 {
-                    if (keep.Contains(key)) owned.Add(key);
+                    if (!keep.Contains(pair.Key) || pair.Value == null) continue;
+                    if (float.IsNaN(pair.Value.Baseline) || float.IsInfinity(pair.Value.Baseline)) continue;
+                    keptBaselines[pair.Key] = pair.Value.Baseline;
                 }
-                for (var i = 0; i < owned.Count; i++) _storyPresetCleanup.Remove(owned[i]);
-                if (_storyPresetCleanup.Count == 0) _storyPresetCleanupUntil = 0f;
             }
             var stale = new List<string>();
             foreach (var pair in _storyPresetWrites)
@@ -1346,23 +1503,34 @@ namespace DeskPet
                 {
                     var p = _model.Parameters.FindById(key);
                     if (p != null && Mathf.Abs(p.Value - write.Last) <= 0.0001f
-                        && !float.IsNaN(write.Baseline) && !float.IsInfinity(write.Baseline)
-                        && !(IsStoryEyeParam(key) && StoryBlinkDrivingEye()))
+                        && !float.IsNaN(write.Baseline) && !float.IsInfinity(write.Baseline))
                     {
-                        _bridge.SetRaw(p, write.Baseline);
-                        AddStoryPresetCleanupHold(key, write.Baseline, write.Last);
+                        if (IsStoryEyeParam(key) && StoryBlinkDrivingEye())
+                        {
+                            AddStoryPresetCleanupHold(key, write.Baseline, write.Last);
+                        }
+                        else
+                        {
+                            _bridge.SetRaw(p, write.Baseline);
+                            AddStoryPresetCleanupHold(key, write.Baseline, write.Last);
+                        }
                     }
                 }
                 _storyPresetWrites.Remove(key);
             }
-            for (var i = 0; i < values.Count; i++)
+            var writtenKeep = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < merged.Count; i++)
             {
-                var item = values[i];
+                var item = merged[i];
                 if (item == null || string.IsNullOrEmpty(item.id)) continue;
                 var value = item.value;
                 if (float.IsNaN(value) || float.IsInfinity(value)) continue;
                 var parameter = _model.Parameters.FindById(item.id);
                 if (parameter == null) continue;
+                float keptBaseline;
+                var hasKeptBaseline = keptBaselines.TryGetValue(item.id, out keptBaseline);
+                var hadWrite = _storyPresetWrites.ContainsKey(item.id);
+                float? baselineOverride = hasKeptBaseline && !hadWrite ? (float?)keptBaseline : null;
                 if (item.id == "ParamMouthOpenY" || item.id == "ParamMouthForm")
                 {
                     if (mouthBusy)
@@ -1380,54 +1548,154 @@ namespace DeskPet
                         }
                         continue;
                     }
-                    var mouthWrite = TrackStoryPresetWrite(item.id, parameter);
+                    var mouthWrite = TrackStoryPresetWrite(item.id, parameter, baselineOverride);
                     var mouthValue = Mathf.Clamp(value, parameter.MinimumValue, parameter.MaximumValue);
                     _bridge.SetRaw(parameter, mouthValue);
                     mouthWrite.Last = mouthValue;
+                    writtenKeep.Add(item.id);
                     continue;
                 }
-                var write = TrackStoryPresetWrite(item.id, parameter);
+                var write = TrackStoryPresetWrite(item.id, parameter, baselineOverride);
                 if (item.id == "ParamEyeLOpen" || item.id == "ParamEyeROpen")
                 {
                     var defaultEye = parameter.DefaultValue;
                     var ratio = Mathf.Abs(defaultEye) > 0.0001f ? value / defaultEye : value;
-                    var combined = parameter.Value * ratio;
+                    var eyeBase = hasKeptBaseline && !hadWrite ? keptBaseline : parameter.Value;
+                    var combined = eyeBase * ratio;
                     if (float.IsNaN(combined) || float.IsInfinity(combined)) continue;
                     var eyeValue = Mathf.Clamp(combined, parameter.MinimumValue, parameter.MaximumValue);
                     _bridge.SetRaw(parameter, eyeValue);
                     write.Last = eyeValue;
+                    writtenKeep.Add(item.id);
                     continue;
                 }
                 var absolute = Mathf.Clamp(value, parameter.MinimumValue, parameter.MaximumValue);
                 _bridge.SetRaw(parameter, absolute);
                 write.Last = absolute;
+                writtenKeep.Add(item.id);
+            }
+            if (_storyPresetCleanup.Count > 0)
+            {
+                var owned = new List<string>();
+                foreach (var key in _storyPresetCleanup.Keys)
+                {
+                    if (writtenKeep.Contains(key)) owned.Add(key);
+                }
+                for (var i = 0; i < owned.Count; i++) _storyPresetCleanup.Remove(owned[i]);
+                if (_storyPresetCleanup.Count == 0) _storyPresetCleanupUntil = 0f;
             }
             ApplyStoryPresetCleanupHold(mouthBusy);
         }
 
-        /// <summary>选项/结局闪表情：未知名字静默跳过，不抛异常。</summary>
+        private static void MergeStoryPresetParams(List<CustomPresetParam> merged, Dictionary<string, int> index,
+            List<CustomPresetParam> source)
+        {
+            if (source == null) return;
+            for (var i = 0; i < source.Count; i++)
+            {
+                var item = source[i];
+                if (item == null || string.IsNullOrEmpty(item.id)) continue;
+                var value = item.value;
+                if (float.IsNaN(value) || float.IsInfinity(value)) continue;
+                int existing;
+                if (index.TryGetValue(item.id, out existing))
+                {
+                    merged[existing].value = value;
+                }
+                else
+                {
+                    index[item.id] = merged.Count;
+                    merged.Add(new CustomPresetParam { id = item.id, value = value });
+                }
+            }
+        }
+
+        private void ClearStoryFlashPresetBeforeFlash()
+        {
+            if (string.IsNullOrEmpty(_storyFlashPresetName) && _storyFlashPresetUntil <= 0f) return;
+            var name = _storyFlashPresetName;
+            _storyFlashPresetName = string.Empty;
+            _storyFlashPresetUntil = 0f;
+            Debug.Log("CI_EXPR story flash preset clear name=[" + name + "]");
+            // 先释放写入/恢复基线，再重套节点普通表情，避免把临时预设值记成 composite 基线。
+            ReleaseStoryPresetWrites();
+            if (_storyFlashReplaceStoryExpr && _flashUntil <= 0f)
+            {
+                _storyFlashReplaceStoryExpr = false;
+                RefreshStoryComposite();
+            }
+            if (_model != null && _bridge != null)
+            {
+                ApplyStoryPresetFrame(_storyPresetMouthBusy);
+            }
+            else
+            {
+                ReleaseStoryPresetWrites();
+            }
+        }
+
+        /// <summary>选项/结局闪表情：普通表情优先；否则 preset:名字/同名预设走临时预设参数层；未知名字静默跳过，不抛异常。</summary>
         public bool FlashStoryExpression(string raw, float seconds)
         {
             var wanted = (raw ?? string.Empty).Trim();
             if (wanted.Length == 0) return false;
             bool aliased;
             var resolved = ExpressionNames.Resolve(wanted, _names, out aliased);
-            if (resolved == null)
+            if (resolved != null)
             {
-                Debug.Log("CI_STORY_EXPR unknown=" + wanted);
+                ClearStoryFlashPresetBeforeFlash();
+                if (IsWatermarkExpression(resolved))
+                {
+                    Debug.Log("CI_EXPR watermark ignored source=storyFlash name=[" + resolved + "]");
+                    return false;
+                }
+                if (_manualNames.Contains(resolved))
+                {
+                    Debug.Log("CI_EXPR flash ignored manual name=[" + resolved + "]");
+                    return false;
+                }
+                _storyFlashReplaceStoryExpr = true;
+                RefreshStoryComposite();
+                Flash(resolved, seconds);
+                return true;
+            }
+            var explicitPreset = StoryPresetSupport.IsPresetRaw(wanted);
+            var presetName = explicitPreset ? StoryPresetSupport.NameFromRaw(wanted) : wanted;
+            if (explicitPreset)
+            {
+                if (IsWatermarkExpression(presetName) || AiLabelVocab.IsWatermarkLabel(presetName))
+                {
+                    ClearStoryFlashPresetBeforeFlash();
+                    Debug.Log("CI_EXPR watermark ignored source=storyFlash name=[" + presetName + "]");
+                    return false;
+                }
+            }
+            else if (AiLabelVocab.IsWatermarkLabel(wanted))
+            {
+                ClearStoryFlashPresetBeforeFlash();
+                Debug.Log("CI_EXPR watermark ignored source=storyFlash name=[" + wanted + "]");
                 return false;
             }
-            if (IsWatermarkExpression(resolved))
+            List<CustomPresetParam> values;
+            if (!TryResolveStoryPresetParams(presetName, out values))
             {
-                Debug.Log("CI_EXPR watermark ignored source=storyFlash name=[" + resolved + "]");
+                if (explicitPreset)
+                {
+                    Debug.Log("CI_EXPR story flash preset=" + presetName + " unknown explicit=true");
+                }
+                else
+                {
+                    Debug.Log("CI_STORY_EXPR unknown=" + wanted);
+                }
                 return false;
             }
-            if (_manualNames.Contains(resolved))
-            {
-                Debug.Log("CI_EXPR flash ignored manual name=[" + resolved + "]");
-                return false;
-            }
-            Flash(resolved, seconds);
+            CancelFlash();
+            _storyFlashPresetName = presetName;
+            _storyFlashPresetUntil = ManualCleanupNow + Mathf.Max(0.2f, seconds);
+            _storyFlashReplaceStoryExpr = true;
+            RefreshStoryComposite();
+            Debug.Log("CI_EXPR story flash preset=" + presetName + " dur=" + Mathf.Max(0.2f, seconds).ToString("F2")
+                + (explicitPreset ? " explicit=true" : " fallback=true"));
             return true;
         }
 
@@ -1454,6 +1722,7 @@ namespace DeskPet
 
         public void Flash(string name, float seconds)
         {
+            ClearStoryFlashPresetBeforeFlash();
             var wanted = name ?? string.Empty;
             bool aliased;
             var resolved = ExpressionNames.Resolve(wanted, _names, out aliased);
@@ -1613,6 +1882,11 @@ namespace DeskPet
         private void EndFlash()
         {
             _flashUntil = 0f;
+            if (_storyFlashReplaceStoryExpr)
+            {
+                _storyFlashReplaceStoryExpr = false;
+                RefreshStoryComposite();
+            }
             if (_controller != null)
             {
                 _controller.CurrentExpressionIndex = -1;
@@ -1655,33 +1929,65 @@ namespace DeskPet
         /// </summary>
         public void CancelFlash()
         {
-            if (_flashUntil <= 0f && string.IsNullOrEmpty(_flashName))
+            var hadNormal = !(_flashUntil <= 0f && string.IsNullOrEmpty(_flashName));
+            var hadTemp = !string.IsNullOrEmpty(_storyFlashPresetName) || _storyFlashPresetUntil > 0f;
+            var hadReplace = _storyFlashReplaceStoryExpr;
+            if (!hadNormal && !hadTemp && !hadReplace)
             {
                 return;
             }
 
-            CancelInvoke("EndFlash");
-            RestoreFlashTargetsNow();
-            var cancelled = _flashName;
-            _flashUntil = 0f;
-            _flashName = string.Empty;
-            // 不重播上一个表情（这次是用户主动取消）；但仍保留 1.2s 基线兜底窗口：
-            // 外部模型的参数存档会在下一帧回滚，只写一次会被拉回残留值，必须连续写几帧。
-            _flashPrev = string.Empty;
-            _cleanupUntil = Time.unscaledTime + 1.2f;
-            if (_controller != null)
+            if (hadNormal)
             {
-                _controller.CurrentExpressionIndex = -1;
+                CancelInvoke("EndFlash");
+                RestoreFlashTargetsNow();
+                var cancelled = _flashName;
+                _flashUntil = 0f;
+                _flashName = string.Empty;
+                // 不重播上一个表情（这次是用户主动取消）；但仍保留 1.2s 基线兜底窗口：
+                // 外部模型的参数存档会在下一帧回滚，只写一次会被拉回残留值，必须连续写几帧。
+                _flashPrev = string.Empty;
+                _cleanupUntil = Time.unscaledTime + 1.2f;
+                if (_controller != null)
+                {
+                    _controller.CurrentExpressionIndex = -1;
+                }
+
+                _pendingIndex = -1;
+                if (!_manualNames.Contains(cancelled) && SelectedName == cancelled)
+                {
+                    SelectedName = string.Empty;
+                }
+
+                Debug.Log("CI_EXPR flash cancel name=" + cancelled);
+                LogDiagnostics("flash.cancel:" + cancelled);
             }
 
-            _pendingIndex = -1;
-            if (!_manualNames.Contains(cancelled) && SelectedName == cancelled)
+            if (hadTemp)
             {
-                SelectedName = string.Empty;
+                var tempName = _storyFlashPresetName;
+                _storyFlashPresetName = string.Empty;
+                _storyFlashPresetUntil = 0f;
+                Debug.Log("CI_EXPR story flash preset clear name=[" + tempName + "]");
+                // 先释放写入/恢复基线（并保留产生的 1.2s cleanup hold），再重套节点普通表情。
+                ReleaseStoryPresetWrites();
             }
-
-            Debug.Log("CI_EXPR flash cancel name=" + cancelled);
-            LogDiagnostics("flash.cancel:" + cancelled);
+            if (hadReplace)
+            {
+                _storyFlashReplaceStoryExpr = false;
+                RefreshStoryComposite();
+            }
+            if (hadTemp)
+            {
+                if (_model != null && _bridge != null)
+                {
+                    ApplyStoryPresetFrame(_storyPresetMouthBusy);
+                }
+                else
+                {
+                    ReleaseStoryPresetWrites();
+                }
+            }
         }
 
         private void RestoreFlashTargetsNow()
@@ -1883,6 +2189,10 @@ namespace DeskPet
             _storyExprName = string.Empty;
             _storyExprRaw = string.Empty;
             _storyPresetName = string.Empty;
+            _storyFlashPresetName = string.Empty;
+            _storyFlashPresetUntil = 0f;
+            _storyFlashReplaceStoryExpr = false;
+            ClearStoryPresetCleanupHold();
             _autoName = string.Empty;
             _autoUntil = 0f;
             StopExpressionController();
@@ -2174,6 +2484,13 @@ namespace DeskPet
                 return;
             }
 
+            // 剧情层（节点保持/选项结局临时预设）仍在时不要被 flash 清理清掉。
+            if (!string.IsNullOrEmpty(_storyExprName) || !string.IsNullOrEmpty(_storyPresetName)
+                || !string.IsNullOrEmpty(_storyFlashPresetName))
+            {
+                return;
+            }
+
             // 手动表情由 _manualNames 经 ApplyManualComposite 逐帧恢复，不能从
             // settings.manualExpressions 回放：切模型后运行时已清空，旧持久化名是
             // 上一个模型的残留（例如体型2），回放会把它当成自动表情写回。
@@ -2233,6 +2550,16 @@ namespace DeskPet
             _controller.CurrentExpressionIndex = _pendingIndex;
             Debug.Log("CI_EXPR apply index=" + _pendingIndex);
             _pendingIndex = -1;
+        }
+
+        private void OnDestroy()
+        {
+            _storyFlashPresetName = string.Empty;
+            _storyFlashPresetUntil = 0f;
+            _storyFlashReplaceStoryExpr = false;
+            _storyPresetCleanup.Clear();
+            _storyPresetCleanupUntil = 0f;
+            _storyPresetWrites.Clear();
         }
     }
 }

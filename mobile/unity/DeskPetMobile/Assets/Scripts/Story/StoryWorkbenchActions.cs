@@ -118,7 +118,14 @@ namespace DeskPet.Story
 
         private string ChoiceExprDisplay(string expr)
         {
-            return string.IsNullOrEmpty(expr) ? "无（不闪）" : expr;
+            if (string.IsNullOrEmpty(expr)) return "无（不闪）";
+            if (StoryPresetSupport.IsPresetRaw(expr))
+            {
+                var name = StoryPresetSupport.NameFromRaw(expr);
+                if (WorkbenchPresetNames().Contains(name)) return "预设 · " + name;
+                return "（当前）" + expr;
+            }
+            return expr;
         }
 
         private string BgDisplay(bool has, string bg)
@@ -547,27 +554,147 @@ namespace DeskPet.Story
             MarkWorkbenchDirty();
         }
 
-        private void ApplyWorkbenchQuote(int nodeIndex, int pageIndex, InputField input)
+        private InputField WorkbenchToolbarInput()
         {
-            if (_workbenchDraft == null || input == null
-                || nodeIndex < 0 || nodeIndex >= _workbenchDraft.Nodes.Count) return;
-            var node = _workbenchDraft.Nodes[nodeIndex];
-            if (pageIndex < 0 || pageIndex >= node.Pages.Count) return;
-            string next;
-            int s, e;
-            var changed = StoryDraftQuotes.Apply(node.Pages[pageIndex], input.selectionAnchorPosition,
-                input.selectionFocusPosition, out next, out s, out e);
-            if (!changed) return;
-            PushWorkbenchUndo();
-            node.Pages[pageIndex] = next;
+            if (_workbenchToolbarInput != null && IsWorkbenchTextInput(_workbenchToolbarInput))
+            {
+                return _workbenchToolbarInput;
+            }
+            return null;
+        }
+
+        private bool TryGetWorkbenchCachedSelection(InputField input, out int anchor, out int focus)
+        {
+            anchor = 0;
+            focus = 0;
+            if (input == null) return false;
+            var length = input.text != null ? input.text.Length : 0;
+            WorkbenchInputSelection selection;
+            if (_workbenchInputSelections.TryGetValue(input, out selection))
+            {
+                anchor = Mathf.Clamp(selection.Anchor, 0, length);
+                focus = Mathf.Clamp(selection.Focus, 0, length);
+                return true;
+            }
+            anchor = Mathf.Clamp(input.selectionAnchorPosition, 0, length);
+            focus = Mathf.Clamp(input.selectionFocusPosition, 0, length);
+            return true;
+        }
+
+        private void SetWorkbenchToolbarResult(InputField input, string next, int anchor, int focus)
+        {
+            if (input == null) return;
             _workbenchSuppressTextUndo = true;
-            input.text = next;
+            input.text = next ?? string.Empty;
             _workbenchSuppressTextUndo = false;
-            input.caretPosition = s;
-            input.selectionAnchorPosition = s;
-            input.selectionFocusPosition = e;
+            input.caretPosition = Mathf.Clamp(focus, 0, input.text != null ? input.text.Length : 0);
+            input.selectionAnchorPosition = Mathf.Clamp(anchor, 0, input.text != null ? input.text.Length : 0);
+            input.selectionFocusPosition = Mathf.Clamp(focus, 0, input.text != null ? input.text.Length : 0);
+            input.ForceLabelUpdate();
+            RememberWorkbenchInputSelection(input, anchor, focus, focus);
+            if (input == _workbenchTitleInput) RefreshWorkbenchHeaderInfo();
+        }
+
+        private bool ReplaceWorkbenchToolbarSelection(string replacement, string action)
+        {
+            var input = WorkbenchToolbarInput();
+            if (input == null) return false;
+            var text = input.text ?? string.Empty;
+            int anchor, focus;
+            TryGetWorkbenchCachedSelection(input, out anchor, out focus);
+            var start = Mathf.Clamp(Mathf.Min(anchor, focus), 0, text.Length);
+            var end = Mathf.Clamp(Mathf.Max(anchor, focus), 0, text.Length);
+            replacement = replacement ?? string.Empty;
+            var next = text.Substring(0, start) + replacement + text.Substring(end);
+            var caret = Mathf.Clamp(start + replacement.Length, 0, next.Length);
+            PushWorkbenchUndo();
+            SetWorkbenchToolbarResult(input, next, caret, caret);
             MarkWorkbenchDirty();
             ValidateWorkbenchNow();
+            Debug.Log("CI_WORKBENCH_TOOLBAR action=" + action + " name=" + input.name
+                + " start=" + start + " end=" + end + " caret=" + caret + " len=" + next.Length);
+            return true;
+        }
+
+        private void InsertWorkbenchQuoteAtToolbar()
+        {
+            var input = WorkbenchToolbarInput();
+            if (input == null) return;
+            var text = input.text ?? string.Empty;
+            int anchor, focus;
+            TryGetWorkbenchCachedSelection(input, out anchor, out focus);
+            string next;
+            int s, e;
+            if (!StoryDraftQuotes.Apply(text, anchor, focus, out next, out s, out e)) return;
+            PushWorkbenchUndo();
+            SetWorkbenchToolbarResult(input, next, s, e);
+            MarkWorkbenchDirty();
+            ValidateWorkbenchNow();
+            Debug.Log("CI_WORKBENCH_TOOLBAR action=quote name=" + input.name
+                + " anchor=" + anchor + " focus=" + focus + " s=" + s + " e=" + e + " len=" + next.Length);
+        }
+
+        private void CopyWorkbenchToolbarSelection()
+        {
+            var input = WorkbenchToolbarInput();
+            if (input == null) return;
+            var text = input.text ?? string.Empty;
+            int anchor, focus;
+            TryGetWorkbenchCachedSelection(input, out anchor, out focus);
+            var start = Mathf.Clamp(Mathf.Min(anchor, focus), 0, text.Length);
+            var end = Mathf.Clamp(Mathf.Max(anchor, focus), 0, text.Length);
+            if (end <= start) return;
+            var selected = text.Substring(start, end - start);
+            DeskPet.UiClipboard.Copy(selected);
+            _workbenchToastMessage = "已复制";
+            _workbenchToastUntil = Time.unscaledTime + 1.2f;
+            RefreshWorkbenchStatus();
+            Debug.Log("CI_WORKBENCH_TOOLBAR action=copy name=" + input.name + " len=" + selected.Length);
+        }
+
+        private void CutWorkbenchToolbarSelection()
+        {
+            var input = WorkbenchToolbarInput();
+            if (input == null) return;
+            var text = input.text ?? string.Empty;
+            int anchor, focus;
+            TryGetWorkbenchCachedSelection(input, out anchor, out focus);
+            var start = Mathf.Clamp(Mathf.Min(anchor, focus), 0, text.Length);
+            var end = Mathf.Clamp(Mathf.Max(anchor, focus), 0, text.Length);
+            if (end <= start) return;
+            var selected = text.Substring(start, end - start);
+            DeskPet.UiClipboard.Copy(selected);
+            if (ReplaceWorkbenchToolbarSelection(string.Empty, "cut") && !string.IsNullOrEmpty(selected))
+            {
+                _workbenchToastMessage = "已剪切";
+                _workbenchToastUntil = Time.unscaledTime + 1.2f;
+                RefreshWorkbenchStatus();
+            }
+        }
+
+        private void PasteWorkbenchToolbarSelection()
+        {
+            var clip = DeskPet.UiClipboard.Paste();
+            if (string.IsNullOrEmpty(clip)) return;
+            if (ReplaceWorkbenchToolbarSelection(clip, "paste"))
+            {
+                _workbenchToastMessage = "已粘贴";
+                _workbenchToastUntil = Time.unscaledTime + 1.2f;
+                RefreshWorkbenchStatus();
+            }
+        }
+
+        private void DismissWorkbenchKeyboard()
+        {
+            var input = WorkbenchToolbarInput();
+            if (input != null)
+            {
+                RememberWorkbenchInputSelection(input);
+                input.DeactivateInputField();
+            }
+            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+            _workbenchToolbarInput = null;
+            UpdateWorkbenchToolbarVisual();
         }
 
         private void StepWorkbenchNodeNextValue(int nodeIndex, string value)
@@ -642,7 +769,7 @@ namespace DeskPet.Story
                 items.Add(new WorkbenchSheetItem { Text = "无（不闪）", OnClick = () => SetWorkbenchExpr(nodeIndex, endingIndex, choiceIndex, true, string.Empty) });
             }
             var names = WorkbenchExpressionNames();
-            var presetNames = nodeKeep ? WorkbenchPresetNames() : new List<string>();
+            var presetNames = WorkbenchPresetNames();
             var current = string.Empty;
             if (nodeIndex >= 0 && nodeIndex < _workbenchDraft.Nodes.Count)
             {
@@ -660,7 +787,7 @@ namespace DeskPet.Story
                 current = _workbenchDraft.Endings[endingIndex].Expr ?? string.Empty;
             }
             var currentPresent = names.Contains(current);
-            if (nodeKeep && StoryPresetSupport.IsPresetRaw(current)
+            if (StoryPresetSupport.IsPresetRaw(current)
                 && presetNames.Contains(StoryPresetSupport.NameFromRaw(current)))
             {
                 currentPresent = true;
@@ -683,7 +810,7 @@ namespace DeskPet.Story
                     OnClick = () => SetWorkbenchExpr(nodeIndex, endingIndex, choiceIndex, true, name)
                 });
             }
-            if (nodeKeep && presetNames.Count > 0)
+            if (presetNames.Count > 0)
             {
                 items.Add(new WorkbenchSheetItem { Text = "预设（仅参数，不播动作）", OnClick = null });
                 for (var i = 0; i < presetNames.Count; i++)
@@ -697,9 +824,13 @@ namespace DeskPet.Story
                     });
                 }
             }
-            if (names.Count == 0 && (!nodeKeep || presetNames.Count == 0))
+            if (names.Count == 0 && presetNames.Count == 0)
             {
-                items.Add(new WorkbenchSheetItem { Text = "当前模型没有表情列表（只可沿用/清除/当前值）", OnClick = null });
+                items.Add(new WorkbenchSheetItem
+                {
+                    Text = nodeKeep ? "当前模型没有表情列表（只可沿用/清除/当前值）" : "当前模型没有表情或预设（只可选无/当前值）",
+                    OnClick = null
+                });
             }
             ShowWorkbenchSheet("表情", items);
         }
@@ -1108,47 +1239,210 @@ namespace DeskPet.Story
                 ValidateWorkbenchNow();
             }
             TryApplyWorkbenchPageReflow(false);
+            InputField focusedText = null;
+            if (_workbenchTextInputs.Count > 0)
+            {
+                List<InputField> dead = null;
+                foreach (var field in _workbenchTextInputs)
+                {
+                    if (field == null)
+                    {
+                        if (dead == null) dead = new List<InputField>();
+                        dead.Add(field);
+                        continue;
+                    }
+                    if (field.isFocused)
+                    {
+                        focusedText = field;
+                        RememberWorkbenchInputSelection(field);
+                        break;
+                    }
+                }
+                if (dead != null)
+                {
+                    for (var i = 0; i < dead.Count; i++) _workbenchTextInputs.Remove(dead[i]);
+                }
+            }
+            _workbenchToolbarInput = focusedText;
+            UpdateWorkbenchToolbarVisual();
             var selected = EventSystem.current != null
                 ? EventSystem.current.currentSelectedGameObject : null;
             var input = selected != null ? selected.GetComponent<InputField>() : null;
             if (input != null && input.transform.IsChildOf(_workbenchRoot.transform))
             {
-                var keyboardHeight = TouchScreenKeyboard.visible ? TouchScreenKeyboard.area.height : 0f;
-                if (input != _workbenchLastFocusedInput
-                    || !Mathf.Approximately(keyboardHeight, _workbenchLastKeyboardHeight))
-                {
-                    _workbenchLastFocusedInput = input;
-                    _workbenchLastKeyboardHeight = keyboardHeight;
-                    BringWorkbenchInputIntoView(input, keyboardHeight);
-                }
+                UpdateWorkbenchInputFollow(input, false);
             }
             else
             {
-                _workbenchLastFocusedInput = null;
+                ResetWorkbenchInputFollowState();
+                if (_workbenchContent != null) _workbenchLastObservedContentY = _workbenchContent.anchoredPosition.y;
             }
+        }
+
+        private void UpdateWorkbenchInputFollow(InputField input, bool force)
+        {
+            if (input == null || _workbenchContent == null) return;
+            var keyboardHeight = WorkbenchKeyboardHeightPixels();
+            var toolbarActive = _workbenchKeyboardBar != null && _workbenchKeyboardBar.activeSelf;
+            var text = input.text ?? string.Empty;
+            var length = text.Length;
+            var caret = Mathf.Clamp(input.caretPosition, 0, length);
+            var anchor = Mathf.Clamp(input.selectionAnchorPosition, 0, length);
+            var focus = Mathf.Clamp(input.selectionFocusPosition, 0, length);
+            var focusChanged = input != _workbenchLastFocusedInput;
+            var keyboardChanged = !Mathf.Approximately(keyboardHeight, _workbenchLastKeyboardHeight);
+            var toolbarChanged = toolbarActive != _workbenchLastToolbarActive;
+            var caretChanged = caret != _workbenchLastInputCaret
+                || anchor != _workbenchLastInputAnchor || focus != _workbenchLastInputFocus;
+            var textChanged = !string.Equals(text, _workbenchLastInputText, StringComparison.Ordinal);
+            var changed = force || _workbenchFollowRequested || focusChanged || keyboardChanged
+                || toolbarChanged || caretChanged || textChanged;
+            _workbenchLastFocusedInput = input;
+            _workbenchLastKeyboardHeight = keyboardHeight;
+            _workbenchLastToolbarActive = toolbarActive;
+            _workbenchLastInputCaret = caret;
+            _workbenchLastInputAnchor = anchor;
+            _workbenchLastInputFocus = focus;
+            _workbenchLastInputText = text;
+            _workbenchFollowRequested = false;
+            if (changed)
+            {
+                BringWorkbenchInputIntoView(input, keyboardHeight);
+            }
+            _workbenchLastObservedContentY = _workbenchContent.anchoredPosition.y;
+        }
+
+        private bool TryGetWorkbenchSafeGuards(out float topGuard, out float bottomGuard)
+        {
+            topGuard = 0f;
+            bottomGuard = 0f;
+            if (_workbenchViewport == null) return false;
+            var viewRect = _workbenchViewport.rect;
+            var rootRect = _workbenchRoot != null ? (RectTransform)_workbenchRoot.transform : null;
+            var rootH = rootRect != null ? rootRect.rect.height : 0f;
+            float safeTop;
+            float safeBottom;
+            ComputeWorkbenchInsets(out safeTop, out safeBottom);
+            // 滚动视口本身已由 TitleBar+safeTop / BottomBar+safeBottom 偏移，顶部只留间距；
+            // 底部取 IME/工具栏在根画布中的上沿（active 时用工具栏实际位置，含键盘高度）。
+            topGuard = viewRect.yMax - 16f;
+            var bottomMargin = 10f;
+            float coveredFromRootBottom = 0f;
+            if (_workbenchKeyboardBar != null && _workbenchKeyboardBar.activeSelf
+                && _workbenchKeyboardBarRect != null)
+            {
+                coveredFromRootBottom = _workbenchKeyboardBarRect.offsetMax.y + bottomMargin;
+            }
+            else
+            {
+                var keyboardPx = WorkbenchKeyboardHeightPixels();
+                if (keyboardPx > 0.5f && rootH > 0f && Screen.height > 0)
+                {
+                    coveredFromRootBottom = keyboardPx * (rootH / Screen.height) + bottomMargin;
+                }
+            }
+            var viewportBottomRoot = WbBottomBarHeight + safeBottom;
+            bottomGuard = viewRect.yMin + Mathf.Max(0f, coveredFromRootBottom - viewportBottomRoot);
+            if (topGuard <= bottomGuard + 4f)
+            {
+                bottomGuard = Mathf.Max(viewRect.yMin, topGuard - 4f);
+            }
+            return true;
+        }
+
+        private bool TryGetWorkbenchViewportLine(InputField input, int index,
+            out float top, out float bottom)
+        {
+            top = 0f;
+            bottom = 0f;
+            if (input == null || input.textComponent == null || _workbenchViewport == null) return false;
+            float lineTop;
+            float lineBottom;
+            float caretX;
+            if (!InputCaretMapping.TryGetCaretLineLocal(input, index, out lineTop, out lineBottom, out caretX))
+            {
+                return false;
+            }
+            var textRect = input.textComponent.rectTransform;
+            var worldTop = textRect.TransformPoint(new Vector3(caretX, lineTop, 0f));
+            var worldBottom = textRect.TransformPoint(new Vector3(caretX, lineBottom, 0f));
+            var topVp = _workbenchViewport.InverseTransformPoint(worldTop).y;
+            var bottomVp = _workbenchViewport.InverseTransformPoint(worldBottom).y;
+            top = Mathf.Max(topVp, bottomVp);
+            bottom = Mathf.Min(topVp, bottomVp);
+            return true;
+        }
+
+        private bool IsWorkbenchCaretVisible(InputField input)
+        {
+            if (input == null || _workbenchViewport == null) return false;
+            if (!TryGetWorkbenchSafeGuards(out float topGuard, out float bottomGuard)) return false;
+            var text = input.text ?? string.Empty;
+            var focus = Mathf.Clamp(input.selectionFocusPosition, 0, text.Length);
+            if (!TryGetWorkbenchViewportLine(input, focus, out float lineTop, out float lineBottom))
+            {
+                return false;
+            }
+            return lineTop <= topGuard + 0.5f && lineBottom >= bottomGuard - 0.5f;
         }
 
         private void BringWorkbenchInputIntoView(InputField input, float keyboardHeight)
         {
             if (input == null || _workbenchViewport == null || _workbenchContent == null) return;
+            Canvas.ForceUpdateCanvases();
             var inputRect = input.GetComponent<RectTransform>();
             var bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(_workbenchViewport, inputRect);
             var viewRect = _workbenchViewport.rect;
-            float keyboardInset = 0f;
-            if (keyboardHeight > 0f && Screen.height > 0 && viewRect.height > 0f)
-            {
-                keyboardInset = keyboardHeight * (viewRect.height / Mathf.Max(1f, Screen.height));
-            }
-            var bottomGuard = viewRect.yMin + keyboardInset + 16f;
-            var topGuard = viewRect.yMax - 24f;
+            if (!TryGetWorkbenchSafeGuards(out float topGuard, out float bottomGuard)) return;
+            if (topGuard <= bottomGuard + 1f) return;
+            var safeHeight = topGuard - bottomGuard;
             var offset = _workbenchContent.anchoredPosition.y;
-            if (bounds.min.y < bottomGuard)
+            var text = input.text ?? string.Empty;
+            var focus = Mathf.Clamp(input.selectionFocusPosition, 0, text.Length);
+            var anchor = Mathf.Clamp(input.selectionAnchorPosition, 0, text.Length);
+            float targetTop;
+            float targetBottom;
+            var haveTarget = false;
+            if (bounds.size.y <= safeHeight)
             {
-                offset += bottomGuard - bounds.min.y;
+                targetTop = bounds.max.y;
+                targetBottom = bounds.min.y;
+                haveTarget = true;
             }
-            else if (bounds.max.y > topGuard)
+            else
             {
-                offset -= bounds.max.y - topGuard;
+                targetTop = 0f;
+                targetBottom = 0f;
+                if (TryGetWorkbenchViewportLine(input, focus, out float caretTop, out float caretBottom))
+                {
+                    targetTop = caretTop;
+                    targetBottom = caretBottom;
+                    haveTarget = true;
+                    if (anchor != focus
+                        && TryGetWorkbenchViewportLine(input, anchor, out float anchorTop, out float anchorBottom))
+                    {
+                        var selTop = Mathf.Max(caretTop, anchorTop);
+                        var selBottom = Mathf.Min(caretBottom, anchorBottom);
+                        if (selTop - selBottom <= safeHeight)
+                        {
+                            targetTop = selTop;
+                            targetBottom = selBottom;
+                        }
+                    }
+                }
+            }
+            if (haveTarget)
+            {
+                if (targetTop - targetBottom <= safeHeight)
+                {
+                    if (targetBottom < bottomGuard) offset += bottomGuard - targetBottom;
+                    else if (targetTop > topGuard) offset -= targetTop - topGuard;
+                }
+                else if (TryGetWorkbenchViewportLine(input, focus, out float caretTop, out float caretBottom))
+                {
+                    if (caretBottom < bottomGuard) offset += bottomGuard - caretBottom;
+                    else if (caretTop > topGuard) offset -= caretTop - topGuard;
+                }
             }
             var maxScroll = Mathf.Max(0f, _workbenchContent.rect.height - viewRect.height);
             offset = Mathf.Clamp(offset, 0f, maxScroll);

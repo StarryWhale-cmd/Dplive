@@ -2,7 +2,7 @@
 
 <p align="center"><img src="mobile/unity/DeskPetMobile/Assets/Art/AppIcon/source.png" alt="Dplive 手机版 App 图标" width="160"></p>
 
-Dplive 是一个由 **Live2D 模型驱动**的桌宠程序，包含两个端：**Dplive 桌面版**（Windows，Electron + Live2D）和 **Dplive 手机版**（Android，Unity + Live2D Cubism SDK）。两端共享同一套剧情/聊天/多人剧场数据格式；模型不随仓库分发，APIKey 由用户自填。
+Dplive 是一个由 **Live2D 模型驱动**的桌宠程序，包含两个端：**Dplive 桌面版**（Windows，Electron + Live2D，支持 **Live2D Cubism 4/5** 模型）和 **Dplive 手机版**（Android，Unity + Live2D Cubism SDK，支持 **Live2D Cubism 3/4/5** 模型）。两端共享同一套剧情/聊天/多人剧场数据格式；模型不随仓库分发，APIKey 由用户自填。
 
 > 本仓库为干净公开仓库；**不包含任何皮套/模型、贴图、APIKey、用户聊天/设置数据、测试截图/日志或构建产物**。模型请自行从作者发布页获取并遵守作者授权。
 
@@ -10,12 +10,12 @@ Dplive 是一个由 **Live2D 模型驱动**的桌宠程序，包含两个端：*
 
 | 版本 | 平台 | GitHub Release | 附件 | 说明 |
 |---|---|---|---|---|
-| **Dplive 桌面版 v0.1.1** | Windows 10/11 x64 | [release-0.1.1](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.1) | `Dplive-桌面版-v0.1.1-win64.zip` | 便携包：解压后双击 `Dplive.exe`；首次启动选择模型文件夹；v0.1.1 修复 rua 举手停留 |
-| **Dplive 手机版 v0.3.35** | Android 7+ | [release-0.3.35](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.3.35) | `DeskPet-release-0.3.35.apk` | 单 APK；已知输入框问题与临时办法见手机版说明 |
+| **Dplive 桌面版 v0.1.2** | Windows 10/11 x64 | [release-0.1.2](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.2) | `Dplive-桌面版-v0.1.2-win64.zip` | 便携包：解压后双击 `Dplive.exe`；首次启动选择模型文件夹；v0.1.2 含剧情选项/结局预设、聊天头像、会话独立设置、选项台词回复、引号聚焦与剧情口型修复等 |
+| **Dplive 手机版 v0.3.37** | Android 7+ | [release-0.3.37](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.3.37) | `DeskPet-release-0.3.37.apk` | 单 APK；支持 Cubism 3/4/5；含工作台「」工具栏与剧情固定说话时长；已知输入框问题与临时办法见手机版说明 |
 
 - 桌面 zip：解压后目录内含 `Dplive.exe`、Electron 运行库、`resources/app/`、`使用前必读.txt`、`第三方声明与许可.txt`、`LICENSE.txt`、`版本信息.txt`。**不要单独拷走 exe 运行**（缺运行库无法启动）。
-- 手机 APK SHA256：`a9780e7559748323ba48d7f748ad8984b277b14561f8db9da20ad73c64dc29d3`（30,607,108 bytes）。
-- 桌面 zip SHA256：`a32aa8a0dcf9a2cb6421b6a7e42363d689b04fb4f5187a72124906014178c0af`（115,159,977 bytes）；Release 附件创建后以此为准。
+- 手机 APK SHA256：`626785270cea78d81ad08afc1748d72e7b43115c5e69bec5be46a64c57cea88b`（30,655,128 bytes）。
+- 桌面 zip SHA256：`bbbfa34f4a0f277a444e1c1888da5adc9355ed5e1cadce09603df7c3a1aab306`（115,167,634 bytes）；Release 附件创建后以此为准。
 
 ## 仓库结构
 
@@ -36,7 +36,7 @@ Dplive/
 
 ## 快速开始（桌面版）
 
-1. 从 [Release release-0.1.1](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.1) 下载 `Dplive-桌面版-v0.1.1-win64.zip` 并完整解压（不要直接在压缩包里运行）。
+1. 从 [Release release-0.1.2](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.1.2) 下载 `Dplive-桌面版-v0.1.2-win64.zip` 并完整解压（不要直接在压缩包里运行）。
 2. 双击 `Dplive.exe`。首次启动会弹出向导：选择包含 `model3.json` 的模型文件夹（模型需自备并遵守作者授权，仓库/Release 都不附带模型）。
 3. 右键桌宠打开设置；聊天/多人剧场等需要大模型 API 的功能请自行在设置里填写 APIKey（只保存在本机，不上传仓库）。
 4. 详细操作见 [desktop/使用说明.md](desktop/使用说明.md)、[desktop/README.md](desktop/README.md)；开发维护/踩坑见 [desktop/开发记录.md](desktop/开发记录.md)。
@@ -45,7 +45,7 @@ Dplive/
 
 ## 快速开始（手机版）
 
-- 从 [Release release-0.3.35](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.3.35) 下载 APK 安装；支持 Android 7+，实测 Android 16/17（8GB/9GB 内存机型未覆盖）。
+- 从 [Release release-0.3.37](https://github.com/StarryWhale-cmd/Dplive/releases/tag/release-0.3.37) 下载 APK 安装；支持 Android 7+，实测 Android 16/17（8GB/9GB 内存机型未覆盖）。
 - 首次使用请按手机版说明导入自己的模型/授权文件；手机端同样**不附带模型、不附带 APIKey**。
 - 已知问题：多人剧场的输入框连续点击有时不弹出键盘（P1，用户已知并接受不修；Help/说明里有临时办法），后续版本必须修；详见 [mobile/docs/手机端使用说明.md](mobile/docs/手机端使用说明.md)。
 - 其他文档：`mobile/docs/工作日志.md`、`mobile/docs/手机端踩坑与决策手册.md`、`mobile/docs/design/M3-物理效果与实现.md`、`mobile/docs/聊天与多人剧情-实现要点.md`、`mobile/docs/剧情模式实现与避坑指导（来自桌面端）.md`。

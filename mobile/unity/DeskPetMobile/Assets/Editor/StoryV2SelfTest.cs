@@ -58,6 +58,7 @@ namespace DeskPet.EditorTools
                 RunUiCases(report, workDir);
                 RunImageUiCases(report, workDir);
                 RunWorkbenchCases(report, workDir);
+                RunStoryTalkTimingCases(report);
                 RunGazeSuppressionCases(report);
                 RunManualExpressionCases(report, workDir);
                 RunWatermarkSyncCases(report, workDir);
@@ -1905,7 +1906,12 @@ namespace DeskPet.EditorTools
             var exitOk = !exp.HasStoryExpression && !exp.IsFlashing
                 && exp.ManualNames.Count == 1 && exp.IsManualSelected(manualName);
             RunStoryPresetCases(report, host, exp, manualName, storyName);
+            RunStoryFlashPresetCases(report, host, exp, manualName, storyName);
             exp.ClearManualExpressions();
+            RunStoryFlashPresetTransitionCases(report, host, exp, storyName);
+            RunStoryFlashReplacementCases(report, host, exp, storyName);
+            RunStoryFlashPresetSharedParamCases(report, host, exp, storyName);
+            RunStoryFlashPresetCancelHoldCases(report, host, exp);
             Check(report, "expr.storyLayerManualPreservedUnknownSafeFlashCancel",
                 setOk && clearOk && setAgain && unknownOk && flashUnknown && flashOk && cancelOk && exitOk,
                 "set=" + setOk + " clear=" + clearOk + " again=" + setAgain + " unknown=" + unknownOk
@@ -2476,6 +2482,134 @@ namespace DeskPet.EditorTools
         private static KeyValuePair<string, string> Pair(string key, string value)
         {
             return new KeyValuePair<string, string>(key, value);
+        }
+
+        private static void RunStoryTalkTimingCases(Report report)
+        {
+            var view = BuildUiView(out Text body, out Font font);
+            GameObject mouthGo = null;
+            var settings = SettingsStore.Current;
+            var oldFixedOn = settings != null && settings.talkFixedOn;
+            var oldFixedSec = settings != null ? settings.talkFixedSec : SpeechTiming.TalkFixedDefaultSec;
+            var oldBond = settings != null ? settings.bondPts : 0;
+            var oldBondSeen = settings != null ? settings.bondLevelSeen : 0;
+            var oldReply = view.ReplySeconds;
+            try
+            {
+                mouthGo = new GameObject("story-talk-mouth");
+                var mouth = mouthGo.AddComponent<MouthSync>();
+                mouth.Rate = 4.5f;
+                SetField(view, "_mouth", mouth);
+                if (settings == null)
+                {
+                    Check(report, "storyTalk.settings", false, "SettingsStore.Current is null");
+                    return;
+                }
+
+                settings.talkFixedOn = true;
+                settings.talkFixedSec = 1.5f;
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "一二三四五六七八九十" }, 0);
+                var choiceFixed15 = Mathf.Abs(mouth.LastSpokenSeconds - 1.5f) < 0.001f;
+
+                settings.talkFixedSec = 3f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "好" }, 0);
+                var choiceFixed3 = Mathf.Abs(mouth.LastSpokenSeconds - 3f) < 0.001f;
+
+                settings.talkFixedSec = 1f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "一二三" }, 0);
+                var choiceFixed1 = Mathf.Abs(mouth.LastSpokenSeconds - 1f) < 0.001f;
+
+                settings.talkFixedSec = 0.1f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "好" }, 0);
+                var choiceClampLow = Mathf.Abs(mouth.LastSpokenSeconds - 0.5f) < 0.001f;
+                settings.talkFixedSec = 9f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "好" }, 0);
+                var choiceClampHigh = Mathf.Abs(mouth.LastSpokenSeconds - 5f) < 0.001f;
+
+                settings.talkFixedOn = false;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "一二三四五六七八九十" }, 0);
+                var choiceOffExpected = SpeechTiming.SecondsForText("一二三四五六七八九十", 4.5f);
+                var choiceOff = Mathf.Abs(mouth.LastSpokenSeconds - choiceOffExpected) < 0.001f;
+                mouth.Rate = 2f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "一二三四五六七八九十" }, 0);
+                var choiceOffRate = Mathf.Abs(mouth.LastSpokenSeconds - 5f) < 0.001f;
+                mouth.Rate = 4.5f;
+
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "……！？，。" }, 0);
+                var choicePunctSilent = Mathf.Abs(mouth.LastSpokenSeconds) < 0.001f && !mouth.IsTalking;
+
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = string.Empty }, 0);
+                var choiceEmptySilent = Mathf.Abs(mouth.LastSpokenSeconds) < 0.001f && !mouth.IsTalking;
+
+                settings.talkFixedOn = true;
+                settings.talkFixedSec = 3f;
+                view.ReplySeconds = 0.4f;
+                mouth.Stop();
+                Invoke(view, "OnChoiceApplied", new StoryChoice { Say = "一二三四五六七八九十" }, 0);
+                var choiceOverride = Mathf.Abs(mouth.LastSpokenSeconds - 0.4f) < 0.001f;
+                view.ReplySeconds = -1f;
+
+                settings.talkFixedSec = 1.5f;
+                mouth.Rate = 4.5f;
+                var nodeFixed = mouth.SpeakStory("旁白。\n「一二三」");
+                var endingFixed = mouth.SpeakStory("「一二三四五六七八九十」");
+                var narrationFixed = mouth.SpeakStory("只有旁白。");
+                var silentFixed = mouth.SpeakStory("「……」");
+                var fixedNodeOk = Mathf.Abs(nodeFixed - 1.5f) < 0.001f;
+                var fixedEndingOk = Mathf.Abs(endingFixed - 1.5f) < 0.001f;
+                var silentOk = Mathf.Abs(narrationFixed) < 0.001f && Mathf.Abs(silentFixed) < 0.001f;
+
+                settings.talkFixedOn = false;
+                var nodeOff = mouth.SpeakStory("旁白。\n「一二三」");
+                var endingOff = mouth.SpeakStory("「一二三四五六七八九十」");
+                var offNodeExpected = SpeechTiming.SecondsForText("一二三", 4.5f);
+                var offEndingExpected = SpeechTiming.SecondsForText("一二三四五六七八九十", 4.5f);
+                var storyOffOk = Mathf.Abs(nodeOff - offNodeExpected) < 0.001f
+                    && Mathf.Abs(endingOff - offEndingExpected) < 0.001f;
+
+                settings.talkFixedOn = true;
+                settings.talkFixedSec = 3f;
+                mouth.Rate = 4.5f;
+                var rateKept = Mathf.Abs(mouth.Rate - 4.5f) < 0.001f;
+                Check(report, "storyTalk.fixedTiming",
+                    choiceFixed15 && choiceFixed3 && choiceFixed1 && choiceClampLow && choiceClampHigh
+                    && choiceOff && choiceOffRate && choicePunctSilent && choiceEmptySilent
+                    && choiceOverride && fixedNodeOk && fixedEndingOk && silentOk && storyOffOk && rateKept,
+                    "choice=" + choiceFixed15 + "/" + choiceFixed3 + "/" + choiceFixed1
+                    + " clamp=" + choiceClampLow + "/" + choiceClampHigh
+                    + " off=" + choiceOff + "/" + choiceOffRate
+                    + " silent=" + choicePunctSilent + "/" + choiceEmptySilent
+                    + " override=" + choiceOverride
+                    + " node=" + fixedNodeOk + "/" + nodeFixed.ToString("F2")
+                    + " ending=" + fixedEndingOk + "/" + endingFixed.ToString("F2")
+                    + " narration=" + silentOk + " off=" + storyOffOk
+                    + " rate=" + mouth.Rate.ToString("F2"));
+            }
+            finally
+            {
+                if (settings != null)
+                {
+                    settings.talkFixedOn = oldFixedOn;
+                    settings.talkFixedSec = oldFixedSec;
+                    settings.bondPts = oldBond;
+                    settings.bondLevelSeen = oldBondSeen;
+                }
+                if (view != null)
+                {
+                    view.ReplySeconds = oldReply;
+                    if (view.gameObject != null) UnityEngine.Object.DestroyImmediate(view.gameObject);
+                }
+                if (body != null) UnityEngine.Object.DestroyImmediate(body.transform.root.gameObject);
+                if (mouthGo != null) UnityEngine.Object.DestroyImmediate(mouthGo);
+            }
         }
 
         private static void RunGazeSuppressionCases(Report report)

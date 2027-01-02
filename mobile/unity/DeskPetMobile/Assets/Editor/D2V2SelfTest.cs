@@ -1973,7 +1973,8 @@ namespace DeskPet.EditorTools
                 && multiSrc.Contains("PromptBuilder.TalkMsForAiReply(clean, ctx.TalkFixedOn, ctx.TalkFixedSec)")
                 && chatPanelSrc.Contains("TalkFixedOn = settings != null && settings.talkFixedOn")
                 && multiCtrlSrc.Contains("TalkFixedOn = settings != null && settings.talkFixedOn")
-                && storyViewSrc.Contains("SpeechTiming.SecondsForText(reply, SpeechRate())")
+                && storyViewSrc.Contains("SpeechTiming.StorySecondsForText(reply, SpeechRate(),")
+                && !storyViewSrc.Contains("SpeechTiming.SecondsForText(reply, SpeechRate())")
                 && !chatSrc.Contains("TalkMsForText"),
                 "contextWired");
 

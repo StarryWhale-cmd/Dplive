@@ -98,6 +98,67 @@ namespace DeskPet
             field.ForceLabelUpdate();
         }
 
+        public static int LineIndexForCharacter(TextGenerator generator, int charIndex)
+        {
+            if (generator == null) return 0;
+            var lines = generator.lines;
+            if (lines == null || lines.Count == 0) return 0;
+            var line = 0;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (charIndex >= lines[i].startCharIdx) line = i;
+                else break;
+            }
+            return line;
+        }
+
+        public static float LineHeightLocal(Text textComponent)
+        {
+            if (textComponent == null) return 1f;
+            var ppu = Mathf.Max(0.01f, textComponent.pixelsPerUnit);
+            return Mathf.Max(1f, textComponent.fontSize * Mathf.Max(0.5f, textComponent.lineSpacing) / ppu);
+        }
+
+        /// <summary>返回光标所在文本行在 textComponent 本地坐标中的上下边界（单行按垂直居中估算）。</summary>
+        public static bool TryGetCaretLineLocal(InputField field, int index,
+            out float lineTop, out float lineBottom, out float caretX)
+        {
+            lineTop = 0f;
+            lineBottom = 0f;
+            caretX = 0f;
+            if (field == null || field.textComponent == null) return false;
+            field.ForceLabelUpdate();
+            var textComponent = field.textComponent;
+            var full = field.text ?? string.Empty;
+            var shown = textComponent.text ?? string.Empty;
+            var baseIndex = ResolveShownBaseIndex(field, full, shown);
+            var localIndex = Mathf.Clamp(index - baseIndex, 0, shown.Length);
+            var generator = textComponent.cachedTextGenerator;
+            if (generator == null || generator.characterCountVisible == 0) return false;
+            var characters = generator.characters;
+            if (characters == null || characters.Count == 0) return false;
+            var ppu = Mathf.Max(0.01f, textComponent.pixelsPerUnit);
+            var count = Mathf.Min(generator.characterCountVisible, characters.Count);
+            var charIndex = Mathf.Clamp(localIndex, 0, count - 1);
+            var info = characters[charIndex];
+            caretX = localIndex >= count
+                ? (info.cursorPos.x + info.charWidth) / ppu
+                : info.cursorPos.x / ppu;
+            var lineHeight = LineHeightLocal(textComponent);
+            var rect = textComponent.rectTransform.rect;
+            if (field.lineType == InputField.LineType.SingleLine)
+            {
+                lineTop = rect.center.y + lineHeight * 0.5f;
+                lineBottom = rect.center.y - lineHeight * 0.5f;
+                return true;
+            }
+
+            var lineIndex = LineIndexForCharacter(generator, localIndex);
+            lineTop = rect.yMax - lineIndex * lineHeight;
+            lineBottom = lineTop - lineHeight;
+            return true;
+        }
+
         public static Vector2 GetCaretScreenPosition(InputField field, int index)
         {
             if (field == null || field.textComponent == null) return Vector2.zero;

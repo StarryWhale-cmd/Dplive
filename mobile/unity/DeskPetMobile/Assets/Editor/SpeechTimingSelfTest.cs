@@ -147,6 +147,30 @@ namespace DeskPet.EditorTools
             Check(report, "ms.three", 667, SpeechTiming.MsForText("一，二。三…", 4.5f));
             Check(report, "count.unpairedSurrogate", 0, SpeechTiming.VisibleCharCount("\uD83D"));
 
+            var ten = "一二三四五六七八九十";
+            CheckNear(report, "story.fixedHalf", 0.5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, 0.5f));
+            CheckNear(report, "story.fixedDefault", 1.5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, 1.5f));
+            CheckNear(report, "story.fixedFive", 5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, 5f));
+            CheckNear(report, "story.fixedClampLow", 0.5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, 0.1f));
+            CheckNear(report, "story.fixedClampHigh", 5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, 9f));
+            CheckNear(report, "story.fixedNaN", 1.5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, true, float.NaN));
+            CheckNear(report, "story.offRate", 10f / 4.5f,
+                SpeechTiming.StorySecondsForText(ten, 4.5f, false, 3f));
+            CheckNear(report, "story.offRateClamped", 10f / 2f,
+                SpeechTiming.StorySecondsForText(ten, 2f, false, 3f));
+            CheckNear(report, "story.empty", 0f,
+                SpeechTiming.StorySecondsForText("", 4.5f, true, 1.5f));
+            CheckNear(report, "story.punctOnly", 0f,
+                SpeechTiming.StorySecondsForText("……！？，。", 4.5f, true, 1.5f));
+            CheckNear(report, "story.null", 0f,
+                SpeechTiming.StorySecondsForText(null, 4.5f, false, 1.5f));
+
             Check(report, "ai.empty", 0, SpeechTiming.TalkMsForAiReply("", false, 1.5f));
             Check(report, "ai.punctOnly", 0, SpeechTiming.TalkMsForAiReply("……！？，。", false, 1.5f));
             Check(report, "ai.auto10", 2222, SpeechTiming.TalkMsForAiReply("一二三四五六七八九十", false, 1.5f));
@@ -196,6 +220,39 @@ namespace DeskPet.EditorTools
             Check(report, "mouth.storySilentPunct", 0f, mouth.SpeakStory("「……」"));
             CheckNear(report, "mouth.storyTen", 10f / 4.5f,
                 mouth.SpeakStory("她笑了笑。「一二三四五六七八九十」"));
+            var storySettings = SettingsStore.Current;
+            if (storySettings != null)
+            {
+                var oldFixedOn = storySettings.talkFixedOn;
+                var oldFixedSec = storySettings.talkFixedSec;
+                var oldRate = mouth.Rate;
+                try
+                {
+                    mouth.Rate = 4.5f;
+                    storySettings.talkFixedOn = true;
+                    storySettings.talkFixedSec = 1f;
+                    CheckNear(report, "mouth.storyFixed1", 1f,
+                        mouth.SpeakStory("旁白。「一二三四五六七八九十」"));
+                    CheckNear(report, "mouth.storyFixedNodeNarration", 0f,
+                        mouth.SpeakStory("只有旁白。"));
+                    CheckNear(report, "mouth.storyFixedPunct", 0f,
+                        mouth.SpeakStory("「……」"));
+                    storySettings.talkFixedSec = 3f;
+                    CheckNear(report, "mouth.storyFixed3", 3f,
+                        mouth.SpeakStory("「好」"));
+                    CheckNear(report, "mouth.storyFixedRateUnchanged", 4.5f, mouth.Rate);
+                    storySettings.talkFixedOn = false;
+                    CheckNear(report, "mouth.storyOffRate", 3f / 4.5f,
+                        mouth.SpeakStory("旁白。「一二三」"));
+                    CheckNear(report, "mouth.storyOffRateUnchanged", 4.5f, mouth.Rate);
+                }
+                finally
+                {
+                    storySettings.talkFixedOn = oldFixedOn;
+                    storySettings.talkFixedSec = oldFixedSec;
+                    mouth.Rate = oldRate;
+                }
+            }
             Check(report, "mouth.countMatchesTiming", SpeechTiming.VisibleCharCount("你好，呀。"),
                 MouthSync.CountSpeakableChars("你好，呀。"));
             Check(report, "mouth.zzzStillSilent", true, MouthSync.IsSilentText("Zzz…"));

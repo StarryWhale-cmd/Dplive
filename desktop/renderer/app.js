@@ -1366,8 +1366,9 @@ async function loadModel() {
   loadTuneForModel();
   await loadPersonaProfile();            // aliases/exprMap/motionMap/lines 必须在 scan/ovInit 之前就位
   await loadLlmConfig();                 // 聊天 API 配置（A1）
-  chatCfgLoad();                         // 聊天：人设/背景（按模型）
+  chatCfgLoad();                         // 聊天：模型级旧配置（多人 A/窗口高度兼容）
   chatSessionsInit();                    // 聊天：会话列表 + 当前会话历史（旧 chat.hist 自动迁成 legacy 会话）
+  chatSessCfgLoad();                     // 聊天：当前会话自己的设置
   const freshScan = scanModel();
   modelProfile = detectProfile(freshScan);
   hidePartsEnabled = modelProfile.id === 'dafeiyu';   // Part46 鼻子补丁只对大肥鱼生效（薇薇安 Part46 是腿）
@@ -1662,6 +1663,7 @@ let autoExpr = null;           // DSH / 工具 / 待机随机 / AI〔动作〕�
 let autoExprResetTimer = 0;    // AI 表情自动还原定时器（重新挂同一表情时重置，避免旧定时器提前清掉新表情）
 let storyExpr = '';            // 剧情节点「持续保持」的表情（解析后的本模型表情名；不进持久化）
 let storyPresetVals = null;    // 剧情节点「持续保持」的表情微调预设：{ name, vals }（只写参数值，不播预设动作；不进持久化）
+let storyFlashPreset = null;   // 选项/结局「闪一下」的预设：{ name, vals, until }（临时覆盖，不进持久化）
 let exprBaseline = {};         // 参数 id -> 被表情改动前的原值
 let lastExprIds = new Set();   // 上一帧被表情影响过的参数（撤销表情时要还原）
 
@@ -2528,7 +2530,7 @@ function buildPanel() {
           '<div class="row" style="margin-top:6px"><span class="label">固定说话时长</span>' + switchHTML(talkFixedOn, 'talkFixedOn') + '</div>' +
           '<div class="row" style="margin-top:4px"><span class="label">说话时长</span><span class="tip" id="talkFixedVal">' + talkFixedSec.toFixed(1) + ' 秒</span></div>' +
           '<input type="range" class="rng" id="talkFixedRange" min="5" max="50" step="1" value="' + Math.round(talkFixedSec * 10) + '" style="--v:' + Math.round((talkFixedSec - 0.5) / 4.5 * 100) + '%"' + (talkFixedOn ? '' : ' disabled') + '>' +
-          '<div class="hint">不勾选时按字数自动说话（约 4.5 字/秒，0.6~8 秒），和「说话口型」频率无关；勾选后固定为上面秒数（0.5~5 秒）。聊天/多人剧场的 AI 回复生效，剧情「」台词和普通气泡不受影响。</div>'
+          '<div class="hint">不勾选时按字数自动说话（约 4.5 字/秒，0.6~8 秒），和「说话口型」频率无关；勾选后固定为上面秒数（0.5~5 秒）。聊天/多人剧场的 AI 回复、剧情「」台词和选项台词生效（剧情每句台词单独按这个时长）；普通气泡不受影响。</div>'
           : hintRow('说话口型', fT.missing[0])}
         <div class="row"><span class="label">羁绊提升时</span>
           <select id="bondExprSel" style="max-width:120px;background:#232c40;color:#e6eefc;border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:1px 4px;font:11.5px system-ui">
@@ -3664,6 +3666,8 @@ let chatSession = null;      // 打开时非空
 let chatExprOn = (() => { try { return KV.get('desk-pet:chat.expr') !== '0'; } catch { return true; } })();
 let chatUi = null;
 let chatCfg = { name: '', desc: '', style: '', greeting: '', freePrompt: '', bg: 'dark' };
+let chatUserAvatar = (() => { try { return KV.get('desk-pet:chat.avatar.user') || ''; } catch { return ''; } })();
+let chatSessCfg = null;      // 当前聊天会话自己的设置：人设/背景/头像/API/动作开关（切换会话随之切换）
 let chatHist = [];
 let chatBusy = false;
 const CHAT_BG_PRESETS = {
@@ -3682,6 +3686,68 @@ function chatCfgLoad() {
 }
 function chatCfgSave() {
   try { KV.set(chatKey('cfg'), JSON.stringify(chatCfg)); } catch { /* ignore */ }
+}
+// ---- 会话级设置：每个会话一份（旧共享 cfg 会迁移进每个旧会话，之后互不影响） ----
+function chatSessCfgKey(id) { return 'desk-pet:chat.scfg.' + (modelFileName || 'default') + '.' + id; }
+function chatDefaultSessCfg() {
+  return { name: '', desc: '', style: '', greeting: '', freePrompt: '', bg: 'dark', avatarChar: '', avatarUser: '', api: null, exprOn: true };
+}
+function chatSessApi() {
+  const a = (chatSessCfg && chatSessCfg.api && typeof chatSessCfg.api === 'object') ? chatSessCfg.api : {};
+  return {
+    baseUrl: String(a.baseUrl != null ? a.baseUrl : (llmConfig.baseUrl || '')).trim(),
+    apiKey: String(a.apiKey != null ? a.apiKey : (llmConfig.apiKey || '')).trim(),
+    model: String(a.model != null ? a.model : (llmConfig.model || '')).trim(),
+  };
+}
+function chatSessCfgSave() {
+  if (!chatSessionId || !chatSessCfg) return;
+  try { KV.set(chatSessCfgKey(chatSessionId), JSON.stringify(chatSessCfg)); } catch { /* ignore */ }
+}
+function chatSessCfgMigrateAll() {
+  let legacy = {};
+  try { const raw = KV.get(chatKey('cfg')); if (raw) legacy = JSON.parse(raw) || {}; } catch { /* ignore */ }
+  let legacyAvatarChar = '';
+  try { legacyAvatarChar = KV.get(chatKey('avatar')) || ''; } catch { /* ignore */ }
+  const legacyApi = { baseUrl: llmConfig.baseUrl || '', apiKey: llmConfig.apiKey || '', model: llmConfig.model || '' };
+  for (const s of chatSessions) {
+    if (!s || !s.id) continue;
+    try {
+      const k = chatSessCfgKey(s.id);
+      if (KV.get(k)) continue;
+      const cfg = chatDefaultSessCfg();
+      cfg.name = legacy.name || modelFileName || '她';
+      cfg.desc = legacy.desc || '';
+      cfg.style = legacy.style || '';
+      cfg.greeting = legacy.greeting || '';
+      cfg.freePrompt = legacy.freePrompt || '';
+      cfg.bg = legacy.bg || 'dark';
+      cfg.avatarChar = legacyAvatarChar || '';
+      cfg.avatarUser = chatUserAvatar || '';
+      cfg.api = legacyApi;
+      cfg.exprOn = chatExprOn;
+      KV.set(k, JSON.stringify(cfg));
+    } catch { /* ignore */ }
+  }
+}
+function chatSessCfgLoad() {
+  try { if (!chatSessions.length && typeof chatSessionsInit === 'function') chatSessionsInit(); } catch { /* ignore */ }
+  chatSessCfgMigrateAll();
+  const cfg = chatDefaultSessCfg();
+  try {
+    const raw = chatSessionId ? KV.get(chatSessCfgKey(chatSessionId)) : '';
+    if (raw) Object.assign(cfg, JSON.parse(raw));
+  } catch { /* ignore */ }
+  if (!cfg.api || typeof cfg.api !== 'object') cfg.api = { baseUrl: '', apiKey: '', model: '' };
+  chatSessCfg = cfg;
+  chatExprOn = cfg.exprOn !== false;
+  return cfg;
+}
+function chatSessCfgApplyUi() {
+  try { chatApplyBg(); } catch { /* ignore */ }
+  try { chatRefreshAvatarUi(); } catch { /* ignore */ }
+  try { chatRenderTitle(); } catch { /* ignore */ }
+  try { if (chatUi && chatUi.settings && chatUi.settings.style.display !== 'none') chatFillCfgForm(); } catch { /* ignore */ }
 }
 function chatHistLoad() {
   chatHist = [];
@@ -3789,24 +3855,31 @@ function chatTouchSession(text) {
 /** 空会话首次打开/新建时插入开场白（每个会话只插一次，靠 greeted 标记） */
 function chatEnsureGreeting() {
   const s = chatCurSess();
-  if (!s || chatHist.length || !chatCfg.greeting) return;
+  if (!s || chatHist.length || !chatSessCfg.greeting) return;
   if (s.greeted) return;
   s.greeted = true;
-  chatHist.push({ role: 'assistant', content: chatCfg.greeting });
+  chatHist.push({ role: 'assistant', content: chatSessCfg.greeting });
   chatHistSave();
   chatSessionsSave();
   if (chatUi) chatRender();
 }
 function chatNewSession() {
   if (!chatSessions.length) chatSessionsInit();
+  if (!chatSessCfg) chatSessCfgLoad();
   const now = Date.now();
   let id = 's' + now;
   while (chatSessions.some((s) => s.id === id)) id += 'x';
+  // 新会话复制当前会话的设置作为起点（人设/背景/头像/API）；之后各改各的，互不影响
+  const cfg = Object.assign(chatDefaultSessCfg(), chatSessCfg ? JSON.parse(JSON.stringify(chatSessCfg)) : {});
+  try { KV.set(chatSessCfgKey(id), JSON.stringify(cfg)); } catch { /* ignore */ }
   chatSessions.push({ id, title: '新会话', createdAt: now, updatedAt: now });
   chatSessionId = id;
   chatSessionsSave();
   try { KV.set(chatCurKey(), id); } catch { /* ignore */ }
   chatHist = [];
+  chatSessCfg = cfg;
+  chatExprOn = cfg.exprOn !== false;
+  chatSessCfgApplyUi();
   chatRender();
   chatRenderTitle();
   chatEnsureGreeting();
@@ -3817,6 +3890,8 @@ function chatSwitchSession(id) {
   chatSessionId = id;
   try { KV.set(chatCurKey(), id); } catch { /* ignore */ }
   chatHistLoad();
+  chatSessCfgLoad();             // 切回会话时恢复它自己的人设/背景/头像/API
+  chatSessCfgApplyUi();
   chatRender();
   chatRenderTitle();
   chatEnsureGreeting();
@@ -3837,18 +3912,24 @@ function chatRenameSession(id, name) {
 function chatDeleteSession(id) {
   const idx = chatSessions.findIndex((s) => s.id === id);
   if (idx < 0) return false;
+  const prevCfg = chatSessCfg ? JSON.parse(JSON.stringify(chatSessCfg)) : null;
   chatSessions.splice(idx, 1);
-  try { KV.del(chatSessHistKey(id)); KV.del(chatSessArcKey(id)); } catch { /* ignore */ }
+  try { KV.del(chatSessHistKey(id)); KV.del(chatSessArcKey(id)); KV.del(chatSessCfgKey(id)); } catch { /* ignore */ }
   if (!chatSessions.length) {
     const now = Date.now();
-    chatSessions.push({ id: 's' + now, title: '新会话', createdAt: now, updatedAt: now });
+    const nid = 's' + now;
+    chatSessions.push({ id: nid, title: '新会话', createdAt: now, updatedAt: now });
+    if (prevCfg) { try { KV.set(chatSessCfgKey(nid), JSON.stringify(prevCfg)); } catch { /* ignore */ } }
   }
   if (id === chatSessionId) {
     chatSessionId = chatSessions[Math.min(idx, chatSessions.length - 1)].id;
     try { KV.set(chatCurKey(), chatSessionId); } catch { /* ignore */ }
     chatHistLoad();
+    chatSessCfgLoad();
+    chatSessCfgApplyUi();
     chatRender();
     chatRenderTitle();
+    chatEnsureGreeting();
   }
   chatSessionsSave();
   return true;
@@ -3882,7 +3963,7 @@ function chatExportSession() {
     model: modelFileName || '',
     title: s ? s.title : '会话',
     exportedAt: new Date().toISOString(),
-    persona: { name: chatCfg.name || '', desc: chatCfg.desc || '', style: chatCfg.style || '' },
+    persona: { name: chatSessCfg.name || '', desc: chatSessCfg.desc || '', style: chatSessCfg.style || '' },
     messages: chatFullMessages(chatSessionId),
   };
   const ok = downloadJsonFile('聊天记录-' + safeFilePart(data.title) + '.json', data);
@@ -3909,21 +3990,31 @@ function chatImportData(text) {
     KV.set(chatSessHistKey(id), JSON.stringify(live));
   } catch (e) { return { ok: false, error: '保存失败：' + e.message }; }
   const title = String(data.title || chatSessTitleFrom(msgs, '导入的会话')).slice(0, 24);
+  const cfg = Object.assign(chatDefaultSessCfg(), chatSessCfg ? JSON.parse(JSON.stringify(chatSessCfg)) : {});
+  if (data.persona && typeof data.persona === 'object') {
+    if (typeof data.persona.name === 'string' && data.persona.name.trim()) cfg.name = data.persona.name.trim();
+    if (typeof data.persona.desc === 'string') cfg.desc = data.persona.desc;
+    if (typeof data.persona.style === 'string') cfg.style = data.persona.style;
+  }
+  try { KV.set(chatSessCfgKey(id), JSON.stringify(cfg)); } catch { /* ignore */ }
   chatSessions.push({ id, title, createdAt: now, updatedAt: now, greeted: true });
   chatSessionId = id;
   chatSessionsSave();
   try { KV.set(chatCurKey(), id); } catch { /* ignore */ }
   chatHist = live;
+  chatSessCfg = cfg;
+  chatExprOn = cfg.exprOn !== false;
+  chatSessCfgApplyUi();
   chatRender();
   chatRenderTitle();
   return { ok: true, title, count: msgs.length };
 }
 function chatSystemPrompt() {
-  if (chatCfg.freePrompt) return String(chatCfg.freePrompt);
-  const name = chatCfg.name || modelFileName || '她';
+  if (chatSessCfg.freePrompt) return String(chatSessCfg.freePrompt);
+  const name = chatSessCfg.name || modelFileName || '她';
   const words = chatExprOn ? aiActionWordsForPrompt() : [];
-  return '你是"' + name + '"' + (chatCfg.desc ? '。' + chatCfg.desc : '') + '\n' +
-    (chatCfg.style ? '说话风格：' + chatCfg.style + '\n' : '') +
+  return '你是"' + name + '"' + (chatSessCfg.desc ? '。' + chatSessCfg.desc : '') + '\n' +
+    (chatSessCfg.style ? '说话风格：' + chatSessCfg.style + '\n' : '') +
     '规则：\n' +
     '1. 用中文回复，日常口语，每次 1~2 句（最多 3 句），不要列表/标题/代码块。\n' +
     (words.length
@@ -3954,7 +4045,7 @@ function chatBuildUi() {
     '</div>' +
     '<div id="chatSettings" style="display:none;background:rgba(10,14,22,.97);border:1px solid rgba(127,212,255,.25);border-radius:10px;padding:8px 10px;margin:0 10px 6px;font-size:11.5px;color:#c7d6ef;max-height:62%;overflow-y:auto">' +
       '<div style="color:#7fd4ff;margin-bottom:4px">API（OpenAI 兼容；本地模型如 Ollama 填 http://127.0.0.1:11434/v1）</div>' +
-      '<div style="color:#8fa3bf;font-size:10.5px;line-height:1.5;margin-bottom:5px">这是<b>全局默认 API</b>：单人聊天用它；多人剧场里角色 A/B 的「独立 API」留空时也都用它（独立 API 只是可选覆盖，只在剧场生效）。</div>' +
+      '<div style="color:#8fa3bf;font-size:10.5px;line-height:1.5;margin-bottom:5px">人设 / 背景 / 头像 / API / 动作开关都<b>按当前会话各自保存</b>；新建会话会复制当前会话设置作为起点。这里的 API 保存时也会同步为全局默认（多人剧场 A/B 的独立 API 留空时继续用它）。</div>' +
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px">' +
         '<span>地址</span><input id="chatApiBase" placeholder="https://api.openai.com/v1" style="flex:1;min-width:140px">' +
         '<span>模型</span><input id="chatApiModel" list="chatModelList" placeholder="gpt-4o-mini" style="width:110px"><datalist id="chatModelList"></datalist>' +
@@ -3968,6 +4059,20 @@ function chatBuildUi() {
         '<button data-chatbg="dark">深色</button><button data-chatbg="warm">暖色</button>' +
         '<button data-chatbg="gradient">渐变</button><button data-chatbg="black">纯黑</button>' +
         '<button id="chatBgPick">选图…</button><button id="chatBgClear">默认</button>' +
+      '</div>' +
+      '<div style="color:#7fd4ff;margin-bottom:4px">聊天头像</div>' +
+      '<div style="display:flex;flex-direction:column;gap:7px;margin-bottom:8px">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<span id="chatAvatarCharPreview" style="display:inline-flex;width:40px;height:40px;flex:none"></span>' +
+          '<span style="min-width:76px">她的头像<div id="chatAvatarCharStatus" style="color:#8fa3bf;font-size:10.5px">默认头像</div></span>' +
+          '<button id="chatAvatarCharPick">选择图片</button><button id="chatAvatarCharClear">清除</button>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<span id="chatAvatarUserPreview" style="display:inline-flex;width:40px;height:40px;flex:none"></span>' +
+          '<span style="min-width:76px">我的头像<div id="chatAvatarUserStatus" style="color:#8fa3bf;font-size:10.5px">默认头像</div></span>' +
+          '<button id="chatAvatarUserPick">选择图片</button><button id="chatAvatarUserClear">清除</button>' +
+        '</div>' +
+        '<div style="color:#8fa3bf;font-size:10.5px;line-height:1.5">支持从本机选图（自动居中裁成圆形头像、压缩保存）；“我的头像”全模型共用，“她的头像”按当前模型保存。</div>' +
       '</div>' +
       '<div style="color:#7fd4ff;margin-bottom:4px">人物人设（本模型）</div>' +
       '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><span>名字</span><input id="chatName" style="flex:1"></div>' +
@@ -3995,17 +4100,26 @@ function chatBuildUi() {
   file.accept = 'image/*';
   file.style.display = 'none';
   document.body.appendChild(file);
+  const avatarFile = document.createElement('input');
+  avatarFile.type = 'file';
+  avatarFile.accept = 'image/*';
+  avatarFile.style.display = 'none';
+  document.body.appendChild(avatarFile);
   const style = document.createElement('style');
   style.textContent = '#chatBox button{border:1px solid rgba(255,255,255,.16);background:#232c40;color:#e6eefc;' +
     'border-radius:8px;padding:2px 9px;font:12px system-ui;cursor:pointer}' +
     '#chatBox button:hover{background:#2c3854;border-color:#7fd4ff}' +
     '#chatBox button:disabled{opacity:.5;cursor:default}' +
-    '#chatBox input,#chatBox textarea{font:11.5px system-ui}';
+    '#chatBox input,#chatBox textarea{font:11.5px system-ui}' +
+    '.chat-avatar{width:32px;height:32px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#2e4f82;color:#f2f7ff;font-weight:700;font-size:13px;user-select:none;line-height:1}' +
+    '.chat-avatar.user{background:#336fb3}' +
+    '.chat-avatar.preview{width:40px;height:40px;font-size:16px}' +
+    '.chat-avatar img{width:100%;height:100%;object-fit:cover;display:block}';
   document.head.appendChild(style);
   document.body.appendChild(backdrop);
   document.body.appendChild(box);
   chatUi = {
-    backdrop, box, file,
+    backdrop, box, file, avatarFile, avatarTarget: '',
     list: box.querySelector('#chatList'),
     input: box.querySelector('#chatInput'),
     send: box.querySelector('#chatSend'),
@@ -4072,12 +4186,14 @@ function chatBuildUi() {
   });
   box.querySelector('#chatExprCtrl').addEventListener('change', (e) => {
     chatExprOn = !!e.target.checked;
+    if (chatSessCfg) chatSessCfg.exprOn = chatExprOn;
+    chatSessCfgSave();
     try { KV.set('desk-pet:chat.expr', chatExprOn ? '1' : '0'); } catch { /* ignore */ }
   });
   box.querySelectorAll('[data-chatbg]').forEach((b) => b.addEventListener('click', () => {
-    chatCfg.bg = b.dataset.chatbg;
+    chatSessCfg.bg = b.dataset.chatbg;
     chatApplyBg();
-    chatCfgSave();
+    chatSessCfgSave();
   }));
   box.querySelector('#chatBgPick').addEventListener('click', () => chatUi.file.click());
   chatUi.file.addEventListener('change', () => {
@@ -4095,9 +4211,9 @@ function chatBuildUi() {
           c.width = Math.round(img.width * scale);
           c.height = Math.round(img.height * scale);
           c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          chatCfg.bg = 'img:' + c.toDataURL('image/jpeg', 0.82);
+          chatSessCfg.bg = 'img:' + c.toDataURL('image/jpeg', 0.82);
           chatApplyBg();
-          chatCfgSave();
+          chatSessCfgSave();
         };
         img.src = String(reader.result || '');
       } catch { /* ignore */ }
@@ -4105,18 +4221,39 @@ function chatBuildUi() {
     reader.readAsDataURL(f);
   });
   box.querySelector('#chatBgClear').addEventListener('click', () => {
-    chatCfg.bg = 'dark';
+    chatSessCfg.bg = 'dark';
     chatApplyBg();
-    chatCfgSave();
+    chatSessCfgSave();
   });
+  avatarFile.addEventListener('change', () => {
+    const f = avatarFile.files && avatarFile.files[0];
+    const target = chatUi.avatarTarget;
+    avatarFile.value = '';
+    if (!f) return;
+    chatSetAvatarFromFile(target === 'user', f);
+  });
+  const pickChatAvatar = (isUser) => {
+    chatUi.avatarTarget = isUser ? 'user' : 'char';
+    chatUi.avatarFile.click();
+  };
+  box.querySelector('#chatAvatarCharPick').addEventListener('click', () => pickChatAvatar(false));
+  box.querySelector('#chatAvatarUserPick').addEventListener('click', () => pickChatAvatar(true));
+  box.querySelector('#chatAvatarCharClear').addEventListener('click', () => chatSetAvatar(false, ''));
+  box.querySelector('#chatAvatarUserClear').addEventListener('click', () => chatSetAvatar(true, ''));
   box.querySelector('#chatSaveCfg').addEventListener('click', () => {
-    chatCfg.name = box.querySelector('#chatName').value.trim();
-    chatCfg.desc = box.querySelector('#chatDesc').value.trim();
-    chatCfg.style = box.querySelector('#chatStyle').value.trim();
-    chatCfg.greeting = box.querySelector('#chatGreeting').value.trim();
+    chatSessCfg.name = box.querySelector('#chatName').value.trim();
+    chatSessCfg.desc = box.querySelector('#chatDesc').value.trim();
+    chatSessCfg.style = box.querySelector('#chatStyle').value.trim();
+    chatSessCfg.greeting = box.querySelector('#chatGreeting').value.trim();
     const freeT = box.querySelector('#chatFreePromptToggle').checked;
-    chatCfg.freePrompt = freeT ? box.querySelector('#chatFreePrompt').value : '';
-    chatCfgSave();
+    chatSessCfg.freePrompt = freeT ? box.querySelector('#chatFreePrompt').value : '';
+    chatSessCfg.api = {
+      baseUrl: box.querySelector('#chatApiBase').value.trim(),
+      apiKey: box.querySelector('#chatApiKey').value.trim(),
+      model: box.querySelector('#chatApiModel').value.trim(),
+    };
+    chatSessCfgSave();
+    // 全局 API 继续同步保存：多人剧场 A 的「全局默认 API」仍在这里改，单聊按会话各自的 api 快照走
     saveLlmConfig({
       baseUrl: box.querySelector('#chatApiBase').value.trim(),
       apiKey: box.querySelector('#chatApiKey').value.trim(),
@@ -4125,6 +4262,8 @@ function chatBuildUi() {
     const modelVal = box.querySelector('#chatApiModel').value.trim();
     chatCfgMsg(modelVal ? '已保存' : '已保存（模型名空着：DeepSeek 填 deepseek-chat）');
     chatRenderTitle();
+    chatRefreshAvatarUi();
+    try { chatRender(); } catch { /* ignore */ }
   });
   box.querySelector('#chatClearHist').addEventListener('click', () => {
     chatHist = [];
@@ -4138,6 +4277,14 @@ function chatBuildUi() {
     chatKeyClear.addEventListener('click', () => {
       const k = box.querySelector('#chatApiKey');
       if (k) k.value = '';
+      if (chatSessCfg) {
+        chatSessCfg.api = {
+          baseUrl: box.querySelector('#chatApiBase').value.trim(),
+          apiKey: '',
+          model: box.querySelector('#chatApiModel').value.trim(),
+        };
+        chatSessCfgSave();
+      }
       saveLlmConfig({
         baseUrl: box.querySelector('#chatApiBase').value.trim(),
         apiKey: '',
@@ -4203,22 +4350,24 @@ function chatCfgMsg(t) {
 function chatFillCfgForm() {
   if (!chatUi) return;
   const q = (sel) => chatUi.box.querySelector(sel);
-  q('#chatApiBase').value = llmConfig.baseUrl || '';
-  q('#chatApiModel').value = llmConfig.model || '';
-  q('#chatApiKey').value = llmConfig.apiKey || '';
-  q('#chatName').value = chatCfg.name || '';
-  q('#chatDesc').value = chatCfg.desc || '';
-  q('#chatStyle').value = chatCfg.style || '';
-  q('#chatGreeting').value = chatCfg.greeting || '';
-  q('#chatFreePromptToggle').checked = !!chatCfg.freePrompt;
-  q('#chatFreePrompt').value = chatCfg.freePrompt || '';
-  q('#chatFreePrompt').style.display = chatCfg.freePrompt ? 'block' : 'none';
+  const api = chatSessApi();
+  q('#chatApiBase').value = api.baseUrl;
+  q('#chatApiModel').value = api.model;
+  q('#chatApiKey').value = api.apiKey;
+  q('#chatName').value = chatSessCfg.name || '';
+  q('#chatDesc').value = chatSessCfg.desc || '';
+  q('#chatStyle').value = chatSessCfg.style || '';
+  q('#chatGreeting').value = chatSessCfg.greeting || '';
+  q('#chatFreePromptToggle').checked = !!chatSessCfg.freePrompt;
+  q('#chatFreePrompt').value = chatSessCfg.freePrompt || '';
+  q('#chatFreePrompt').style.display = chatSessCfg.freePrompt ? 'block' : 'none';
   const exprCb = q('#chatExprCtrl');
   if (exprCb) exprCb.checked = chatExprOn;
+  chatRefreshAvatarUi();
 }
 function chatApplyBg() {
   if (!chatUi) return;
-  const bg = chatCfg.bg || 'dark';
+  const bg = chatSessCfg.bg || 'dark';
   if (bg.indexOf('img:') === 0) {
     chatUi.backdrop.style.background = 'url(' + JSON.stringify(bg.slice(4)) + ') center/cover no-repeat';
   } else {
@@ -4228,7 +4377,7 @@ function chatApplyBg() {
 function chatRenderTitle() {
   if (!chatUi) return;
   const s = chatCurSess();
-  chatUi.title.textContent = '聊天 · ' + (chatCfg.name || modelFileName || '她') + (s && s.title ? ' · ' + s.title : '');
+  chatUi.title.textContent = '聊天 · ' + (chatSessCfg.name || modelFileName || '她') + (s && s.title ? ' · ' + s.title : '');
 }
 function fmtSessTime(ts) {
   try {
@@ -4309,16 +4458,106 @@ function chatRenderSessions() {
     host.appendChild(row);
   }
 }
+function chatAvatarGlyph(isUser) {
+  if (isUser) return '我';
+  try {
+    const n = String(chatSessCfg.name || modelFileName || '她').trim();
+    return (Array.from(n)[0] || '她');
+  } catch { return '她'; }
+}
+function chatAvatarSrc(isUser) {
+  try {
+    const c = chatSessCfg || {};
+    const v = isUser
+      ? (c.avatarUser || chatUserAvatar || '')
+      : (c.avatarChar || KV.get(chatKey('avatar')) || '');
+    return (typeof v === 'string' && v.indexOf('data:image/') === 0) ? v : '';
+  } catch { return ''; }
+}
+function chatAvatarEl(isUser, preview) {
+  const el = document.createElement('div');
+  el.className = 'chat-avatar' + (isUser ? ' user' : '') + (preview ? ' preview' : '');
+  el.title = isUser ? '我的头像' : '她的头像';
+  const src = chatAvatarSrc(isUser);
+  if (src) {
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = el.title;
+    img.draggable = false;
+    el.appendChild(img);
+  } else {
+    el.textContent = chatAvatarGlyph(isUser);
+  }
+  return el;
+}
+function chatRefreshAvatarUi() {
+  if (!chatUi) return;
+  const row = (suffix, isUser) => {
+    try {
+      const host = chatUi.box.querySelector('#chatAvatar' + suffix + 'Preview');
+      if (host) { host.innerHTML = ''; host.appendChild(chatAvatarEl(isUser, true)); }
+      const st = chatUi.box.querySelector('#chatAvatar' + suffix + 'Status');
+      if (st) st.textContent = chatAvatarSrc(isUser) ? '已选图片' : '默认头像';
+      const cl = chatUi.box.querySelector('#chatAvatar' + suffix + 'Clear');
+      if (cl) cl.disabled = !chatAvatarSrc(isUser);
+    } catch { /* ignore */ }
+  };
+  row('Char', false);
+  row('User', true);
+}
+function chatSetAvatar(isUser, dataUrl) {
+  const v = (typeof dataUrl === 'string' && dataUrl.indexOf('data:image/') === 0) ? dataUrl : '';
+  try {
+    if (!chatSessCfg) chatSessCfg = chatDefaultSessCfg();
+    if (isUser) chatSessCfg.avatarUser = v; else chatSessCfg.avatarChar = v;
+    chatSessCfgSave();
+  } catch { /* ignore */ }
+  try { chatRender(); } catch { /* ignore */ }
+  chatRefreshAvatarUi();
+  chatCfgMsg(v ? '头像已更新' : '已恢复默认头像');
+}
+function chatSetAvatarFromFile(isUser, f) {
+  if (!f) return;
+  const fail = () => { try { chatCfgMsg('图片无法读取，已保留原头像'); } catch { /* ignore */ } };
+  try {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+            const s = Math.min(w, h);
+            if (!(s > 0)) { fail(); return; }
+            const c = document.createElement('canvas');
+            c.width = c.height = 160;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#263a5a';
+            ctx.fillRect(0, 0, 160, 160);
+            ctx.drawImage(img, (w - s) / 2, (h - s) / 2, s, s, 0, 0, 160, 160);
+            chatSetAvatar(isUser, c.toDataURL('image/jpeg', 0.86));
+          } catch { fail(); }
+        };
+        img.onerror = fail;
+        img.src = String(reader.result || '');
+      } catch { fail(); }
+    };
+    reader.onerror = fail;
+    reader.readAsDataURL(f);
+  } catch { fail(); }
+}
 function chatBubble(role, text) {
   const row = document.createElement('div');
-  row.style.cssText = 'display:flex;' + (role === 'user' ? 'justify-content:flex-end' : 'justify-content:flex-start');
+  row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;' + (role === 'user' ? 'justify-content:flex-end' : 'justify-content:flex-start');
+  const avatar = chatAvatarEl(role === 'user', false);
   const b = document.createElement('div');
   b.textContent = text;
   b.style.cssText = 'max-width:78%;white-space:pre-wrap;word-break:break-word;padding:7px 11px;border-radius:12px;' +
     (role === 'user'
       ? 'background:rgba(80,140,220,.45);border:1px solid rgba(110,170,255,.4)'
       : 'background:rgba(24,32,48,.92);border:1px solid rgba(255,255,255,.1)');
-  row.appendChild(b);
+  if (role === 'user') { row.appendChild(b); row.appendChild(avatar); }
+  else { row.appendChild(avatar); row.appendChild(b); }
   return row;
 }
 function chatRender() {
@@ -4345,6 +4584,7 @@ function chatOpen() {
   chatBuildUi();
   chatCfgLoad();
   chatSessionsInit();             // 会话列表 + 当前会话历史（旧 chat.hist 自动迁移成 legacy 会话）
+  chatSessCfgLoad();              // 当前会话自己的设置（人设/背景/头像/API）
   chatApplyBg();
   chatRenderTitle();
   chatSession = { open: true };
@@ -4356,6 +4596,7 @@ function chatOpen() {
   setIgnore(false);                      // 强制可交互，避免鼠标不动时窗口还停在穿透态
   try { if (lastPointerPos) updateHit(lastPointerPos.x, lastPointerPos.y); } catch { /* ignore */ }
   noteInteract();
+  chatRefreshAvatarUi();
   chatRender();
   chatEnsureGreeting();
   if (chatUi.sessPanel && chatUi.sessPanel.style.display !== 'none') chatRenderSessions();
@@ -4382,7 +4623,8 @@ async function chatSend(text) {
   try {
     const msgs = [{ role: 'system', content: chatSystemPrompt() }]
       .concat(chatHist.slice(-49).map((m) => ({ role: m.role, content: m.content })));
-    const r = await llmChat(msgs);
+    const api = chatSessApi();
+    const r = await llmChat(msgs, { baseUrl: api.baseUrl, apiKey: api.apiKey, model: api.model });
     const stillOpen = !!chatSession;   // 请求期间关了聊天：回复照样存进历史，但不动表情/口型
     if (!r.ok) {
       chatPushMsg({ role: 'assistant', content: '（出错了：' + (r.error || '未知') + '）' }, false);
@@ -4882,9 +5124,9 @@ function multiStoryRefreshUi() {
   if (modeSel) modeSel.value = multiStory.mode || 'random';   // 回复方式下拉和当前模式保持同步
   const ga = box.querySelector('#multiGlobalApi');
   if (ga) {
-    ga.textContent = '全局默认 API（在聊天设置里改）：' +
+    ga.textContent = '全局默认 API（在聊天设置里改，单聊按各自会话保存）：' +
       (llmConfig.baseUrl ? (llmConfig.baseUrl + ' · ' + (llmConfig.model || '未填模型')) : '未配置') +
-      ' —— 角色 A/B 的「独立 API」留空就用它（仅剧场生效，单聊始终用全局）';
+      ' —— 角色 A/B 的「独立 API」留空就用它（仅剧场生效）';
   }
   const exprCb = box.querySelector('#multiExprCtrl');
   if (exprCb) exprCb.checked = multiExprOn;
@@ -5803,6 +6045,7 @@ function flashExpression(name, ms) {
 
 /** 立即结束「闪一下」临时表情并恢复闪之前的自动表情（退出剧情/换章/重开时用；不动手动勾选的表情） */
 function clearFlashExpression() {
+  storyFlashPreset = null;
   if (!pokeExprTimer) return;
   clearTimeout(pokeExprTimer);
   pokeExprTimer = null;
@@ -8940,7 +9183,19 @@ function wbSelect(options, value, onChange, title) {
   e.addEventListener('change', () => { wbPushUndo(true); onChange(e.value); });
   return e;
 }
-/** 台词引号快捷插入：把 textarea 选中的文字包成「...」；没选中就插入「」并把光标放中间；已是「...」不重复包 */
+/** 当前焦点是否在工作台的可编辑文本栏（页面正文/选项文字/台词/结局台词等） */
+function wbIsQuoteTarget(el) {
+  try {
+    if (!el || !el.closest || !el.closest('#storyWorkbench')) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName === 'INPUT') {
+      const t = String(el.type || 'text').toLowerCase();
+      return t === 'text' || t === 'search' || t === 'url' || t === 'tel';
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+/** 台词引号快捷插入：把文本框选中的文字包成「...」；没选中就插入「」并把光标放中间；已是「...」不重复包 */
 function wbApplyQuote(ta, beforeChange, onChanged) {
   if (!ta) return;
   const v = String(ta.value || '');
@@ -8978,13 +9233,12 @@ function wbExprOptions(keep) {
   if (keep) opts.push({ value: '__keep', label: '— 沿用上一个 —' });
   opts.push({ value: '', label: keep ? '清除表情' : '— 无 —' });
   wbExprNames().forEach((n) => opts.push({ value: n, label: wbExprLabel(n) }));
-  if (keep) {
-    // 节点级「保持表情」额外列出「表情微调」里当前模型保存的预设：只保持参数值，不播放预设动作
-    try {
-      const names = (typeof tunePresets !== 'undefined' && tunePresets) ? Object.keys(tunePresets) : [];
-      names.forEach((n) => { if (n) opts.push({ value: 'preset:' + n, label: '预设 · ' + n }); });
-    } catch { /* ignore */ }
-  }
+  // 节点「保持表情」和选项/结局「闪一下」都列出「表情微调」里当前模型保存的预设：
+  // value 用 preset: 前缀与普通表情区分；预设只写参数值，不播放预设动作。
+  try {
+    const names = (typeof tunePresets !== 'undefined' && tunePresets) ? Object.keys(tunePresets) : [];
+    names.forEach((n) => { if (n) opts.push({ value: 'preset:' + n, label: '预设 · ' + n }); });
+  } catch { /* ignore */ }
   return opts;
 }
 function wbBgOptions(keep) {
@@ -9841,9 +10095,14 @@ function wbNodeCard(n, idx) {
     const ta = wbTextArea(p, (v) => { n.pages[pi] = v; wbChanged(); }, n.pages.length > 1 ? 2 : 3, n.pages.length > 1 ? '这一屏的文字（「」里的台词会跳口型）' : '正文 / 旁白 /「她的台词」；多屏请点「添加一屏」');
     pr.appendChild(ta);
     const qrow = wbMake('div', 'wb-row');
-    qrow.appendChild(wbBtn('「」台词', '给选中的文字包成台词「」；没选中就插入「」并把光标放中间（只有「」里的台词会动嘴）', () => {
-      wbApplyQuote(ta, () => wbPushUndo(true), (val) => { n.pages[pi] = val; wbChanged(); });
-    }));
+    const quoteBtn = wbBtn('「」台词', '给当前光标所在的文本框插入「」：选中文字包成「…」，没选中就插入「」并把光标放中间（焦点在选项/结局台词栏时作用于该栏；只有「」里的台词会动嘴）', () => {
+      const ae = document.activeElement;
+      const target = wbIsQuoteTarget(ae) ? ae : ta;
+      wbApplyQuote(target, null, () => { try { target.dispatchEvent(new Event('input', { bubbles: true })); } catch { /* ignore */ } });
+    });
+    // 让按钮不抢走输入框焦点：点按钮时仍能拿到刚才聚焦的选项/结局台词栏
+    quoteBtn.addEventListener('mousedown', (e) => { try { e.preventDefault(); } catch { /* ignore */ } });
+    qrow.appendChild(quoteBtn);
     qrow.appendChild(wbBtn('＋ 添加一屏', '把这一段分成多屏（点一下翻一屏）', () => { wbPushUndo(true); n.pages.push(''); wbChanged(); storyWbRender(); }));
     pr.appendChild(qrow);
     card.appendChild(pr);
@@ -9881,7 +10140,7 @@ function wbNodeCard(n, idx) {
     r1.appendChild(wbTextInput(c.label, (v) => { c.label = v; wbChanged(); }, { className: 'wb-grow', placeholder: '选项文字' }));
     r1.appendChild(wbMake('span', 'wb-lab', '羁绊'));
     r1.appendChild(wbNumInput(c.bond, (v) => { c.bond = Number(v) || 0; wbChanged(); }, { title: '这个选项加的羁绊（可负）', min: -99, max: 99 }));
-    r1.appendChild(wbSelect(wbExprOptions(false), c.expr || '', (v) => { c.expr = v; wbChanged(); }, '选这个选项时闪一下的表情'));
+    r1.appendChild(wbSelect(wbExprOptions(false), c.expr || '', (v) => { c.expr = v; wbChanged(); }, '选这个选项时闪一下的表情；也可选「预设 · 名字」（只闪参数值，不播放预设动作）'));
     r1.appendChild(wbBtn('删选项', '删除这个选项', () => { wbPushUndo(true); n.choices.splice(ci, 1); wbChanged(); storyWbRender(); }));
     cr.appendChild(r1);
     const r2 = wbMake('div', 'wb-row');
@@ -9929,7 +10188,7 @@ function wbEndingCard(e, idx) {
   r1.appendChild(wbMake('span', 'wb-lab', '标题'));
   r1.appendChild(wbTextInput(e.title, (v) => { e.title = v; wbChanged(); }, { className: 'wb-grow', placeholder: '结局标题' }));
   r1.appendChild(wbMake('span', 'wb-lab', '表情'));
-  r1.appendChild(wbSelect(wbExprOptions(false), e.expr || '', (v) => { e.expr = v; wbChanged(); }, '进入结局时闪一下的表情'));
+  r1.appendChild(wbSelect(wbExprOptions(false), e.expr || '', (v) => { e.expr = v; wbChanged(); }, '进入结局时闪一下的表情；也可选「预设 · 名字」（只闪参数值，不播放预设动作）'));
   card.appendChild(r1);
   const r2 = wbMake('div', 'wb-row');
   r2.appendChild(wbMake('span', 'wb-lab', '台词'));
@@ -10571,6 +10830,7 @@ function storySave() {
       chapter: story.chapter, log: Array.isArray(story.log) ? story.log.slice(-120) : [],
       expr: story.expr || null,
       bg: story.bg || null,
+      reply: story.reply || null,
     }));
   } catch { /* ignore */ }
 }
@@ -10598,19 +10858,29 @@ function storyFinishTyping() {
   storyBuildChoices();
 }
 
-function storyType(text, done) {
+function storyType(text, done, speakAll) {
   const ui = storyBuildUi();
   story.full = text;
   storyLogPush(text);
-  // 剧情台词：只在「」里的她的话对口型（旁白不动嘴）；打字结束/跳过时停
+  // 剧情台词口型：
+  // - 页面文本只让「」里的她的话动嘴，旁白不动嘴；
+  // - 选项的「她的台词」整句都由她说（speakAll=true）；
+  // - 每句按「固定说话时长 / 自动 4.5 字/秒」计算，不再按打字速度（以前 18ms/2 字导致嘴只动几十毫秒）。
   const quoteRanges = [];
   try {
-    const req = /「([^」]*)」/g;
-    let mq;
-    while ((mq = req.exec(String(text)))) {
-      if (!isSilentText(mq[1])) quoteRanges.push([mq.index, mq.index + mq[0].length]);
+    if (speakAll) {
+      if (!isSilentText(text)) quoteRanges.push({ start: 0, end: String(text).length, ms: talkMsForText(text), started: false });
+    } else {
+      const req = /「([^」]*)」/g;
+      let mq;
+      while ((mq = req.exec(String(text)))) {
+        if (!isSilentText(mq[1])) {
+          quoteRanges.push({ start: mq.index, end: mq.index + mq[0].length, ms: talkMsForText(mq[1]), started: false });
+        }
+      }
     }
   } catch { /* ignore */ }
+  talkingUntil = 0;
   story.shown = false;
   if (storyTypeTimer) { clearInterval(storyTypeTimer); storyTypeTimer = null; }
   ui.text.textContent = '';
@@ -10620,8 +10890,12 @@ function storyType(text, done) {
     i += 2;
     storyUi.text.textContent = text.slice(0, i);
     try {
-      const inQuote = quoteRanges.some((r) => i >= r[0] - 2 && i <= r[1]);
-      if (inQuote) talkingUntil = Math.max(talkingUntil, performance.now() + 140);
+      for (const q of quoteRanges) {
+        if (!q.started && i >= q.start - 2) {
+          q.started = true;
+          talkingUntil = Math.max(talkingUntil, performance.now() + Math.max(120, q.ms || 600));
+        }
+      }
     } catch { /* ignore */ }
     if (i >= text.length) {
       clearInterval(storyTypeTimer);
@@ -10760,6 +11034,7 @@ function storyGoBack() {
   if (storyTypeTimer) { clearInterval(storyTypeTimer); storyTypeTimer = null; }
   talkingUntil = 0;
   const snap = story.past.pop();
+  story.reply = null;
   story.score = Number(snap.score) || 0;
   story.done = false;
   story.ending = null;
@@ -10813,6 +11088,20 @@ function storyBuildChoices() {
   const ui = storyUi;
   if (!ui) return;
   ui.choices.innerHTML = '';
+  // 选项的「她的台词」：先显示她的回复，点继续/对话框再进入下一段（或结局）
+  if (story.reply) {
+    const row = document.createElement('div');
+    row.className = 'story-actions';
+    row.appendChild(storyBackButton());
+    const b = document.createElement('button');
+    b.textContent = '继续 ▸';
+    b.className = 'story-continue';
+    b.title = '点这里或对话框任意处继续';
+    b.addEventListener('click', (e) => { try { e.stopPropagation(); } catch { /* ignore */ } storyAdvance(); });
+    row.appendChild(b);
+    ui.choices.appendChild(row);
+    return;
+  }
   // 有选项的段如果分了多屏：先把最后一屏讲完，才显示选项（前面的屏只给「继续 ▸」）
   if (story.waiting && story.waiting.length && storyOnLastPage()) {
     story.waiting.forEach((c) => {
@@ -10845,6 +11134,10 @@ function storyBuildChoices() {
 function storyAdvance() {
   if (!story || !storyUi) return false;
   if (story.done) return false;
+  if (story.reply) {
+    if (!story.shown) { storyFinishTyping(); return true; }
+    return storyChoiceReplyDone();
+  }
   const pages = story.pages || [];
   const morePages = (story.page || 0) + 1 < pages.length;
   // 只有「最后一屏 + 有选项」才必须点选项；有选项的段前面几屏仍可继续翻屏
@@ -10870,15 +11163,33 @@ function storyChoose(c) {
   storyPushPast();
   story.score += c.bond || 0;
   try { gainBond(c.bond || 0); } catch { /* ignore */ }
-  if (c.expr) { try { flashExpression(c.expr, 2400); } catch { /* ignore */ } }
-  storySave();
-  if (storyUi) storyUi.bond.textContent = '羁绊 +' + story.score;
+  if (c.expr) { try { flashStoryExpr(c.expr, 2400); } catch { /* ignore */ } }
   story.waiting = null;
-  story.node = c.next;
+  const next = (typeof c.next === 'string') ? c.next : '';
+  const say = (typeof c.say === 'string') ? c.say.trim() : '';
+  if (storyUi) storyUi.bond.textContent = '羁绊 +' + story.score;
+  if (say) {
+    // 选项的「她的台词」：先展示回复，再继续到下一段/结局（与手机端一致）
+    story.reply = { text: say, next };
+    storySave();
+    storyType(say, () => storyBuildChoices(), true);
+    return;
+  }
+  story.node = next;
   storySave();
-  if (typeof c.next === 'string' && c.next.indexOf('end:') === 0) storyEnding(c.next.slice(4));
-  else if (c.next === 'end') storyEnding(null);
-  else storyNode(c.next);
+  if (next.indexOf('end:') === 0) storyEnding(next.slice(4));
+  else if (next === 'end') storyEnding(null);
+  else storyNode(next);
+}
+/** 选项「她的台词」播完：按选项的 next 进入下一段/结局（进入选择时已 storyPushPast，回退仍回原段） */
+function storyChoiceReplyDone() {
+  if (!story || !story.reply) return false;
+  const next = story.reply.next;
+  story.reply = null;
+  if (typeof next === 'string' && next.indexOf('end:') === 0) { storyEnding(next.slice(4)); return true; }
+  if (next === 'end' || !next) { storyEnding(null); return true; }
+  storyNode(next);
+  return true;
 }
 
 /** 设置剧情「持续保持」的表情（raw：表情名或标签；空 = 清除）；解析不到就跳过 */
@@ -10899,7 +11210,7 @@ function storyPresetPartsRaw(name) {
     return Object.keys(out).length ? out : null;
   } catch { return null; }
 }
-/** 解析剧情 expr：普通表情名/标签（exp3）优先；否则 preset:名字 / 同名预设（只用于节点级「保持表情」） */
+/** 解析剧情 expr：普通表情名/标签（exp3）优先；否则 preset:名字 / 同名预设（节点保持、选项/结局闪一下共用） */
 function storyResolveExpr(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s) return null;
@@ -10914,11 +11225,38 @@ function storyResolveExpr(raw) {
   if (vals) return { kind: 'preset', name: s, vals };
   return null;
 }
-/** 剧情节点「保持表情」若是表情微调预设：每帧写参数值（忽略预设里的动作/不触发动作；说话时不抢口型；眼睛乘在眨眼值上） */
+/** 选项/结局的「闪一下」：普通表情走 flashExpression；预设则临时覆盖参数（不播放动作） */
+function flashStoryExpr(raw, ms) {
+  if (!raw) return false;
+  const r = storyResolveExpr(raw);
+  if (!r) return false;
+  // 新一次选项/结局闪一下先收掉上一轮临时层（含标准表情/预设），避免旧闪层继续盖新内容
+  try { clearFlashExpression(); } catch { /* ignore */ }
+  if (r.kind === 'expr') {
+    try { flashExpression(r.name, ms); } catch { /* ignore */ }
+    return true;
+  }
+  if (r.kind === 'preset') {
+    storyFlashPreset = { name: r.name, vals: r.vals, until: performance.now() + Math.max(100, Number(ms) || 2400) };
+    return true;
+  }
+  return false;
+}
+
+/** 剧情预设每帧写参数：节点「保持」+ 选项/结局临时闪一下；同一参数先合并再写一次（避免眼睛被乘两次） */
 function applyStoryPresetVals(core, mouthBusy) {
-  if (typeof storyPresetVals === 'undefined' || !storyPresetVals || !storyPresetVals.vals || !core) return;
+  if (!core) return;
   try {
-    const vals = storyPresetVals.vals;
+    let flash = null;
+    if (typeof storyFlashPreset !== 'undefined' && storyFlashPreset) {
+      if (performance.now() >= storyFlashPreset.until) storyFlashPreset = null;
+      else flash = storyFlashPreset;
+    }
+    const base = (typeof storyPresetVals !== 'undefined' && storyPresetVals && storyPresetVals.vals) ? storyPresetVals.vals : null;
+    if (!base && !(flash && flash.vals)) return;
+    // 临时闪一下优先于节点保持（选完选项/进结局先看到它，2.4s 后回到节点预设）
+    const vals = base ? Object.assign({}, base) : {};
+    if (flash && flash.vals) Object.assign(vals, flash.vals);
     for (const id of Object.keys(vals)) {
       const v = Number(vals[id]);
       if (!Number.isFinite(v)) continue;
@@ -10927,7 +11265,7 @@ function applyStoryPresetVals(core, mouthBusy) {
       if (i < 0) continue;
       if (id === 'ParamEyeLOpen' || id === 'ParamEyeROpen') {
         const cur = core.getParameterValueByIndex(i);
-        core.setParameterValueByIndex(i, cur * v, 1);   // 眯/闭眼也保留眨眼
+        core.setParameterValueByIndex(i, cur * v, 1);   // 眯/闭眼也保留眨眼（只乘一次）
       } else {
         core.setParameterValueByIndex(i, v, 1);
       }
@@ -10952,6 +11290,7 @@ function storyEnterNode(id, page) {
   const node = d.nodes[id];
   if (!node) { storyEnding(); return; }
   story.node = id;
+  story.reply = null;
   story.pages = storyNodePages(node);
   story.page = Math.max(0, Math.min(story.pages.length - 1, Number(page) || 0));
   story.waiting = Array.isArray(node.choices) && node.choices.length ? node.choices.slice() : null;
@@ -10991,6 +11330,7 @@ function storyEnding(endingId) {
   story.done = true;
   story.ending = id;
   story.node = 'end';
+  story.reply = null;
   story.waiting = null;
   story.page = 0;
   story.pages = [];
@@ -11004,7 +11344,7 @@ function storyEnding(endingId) {
     if (!ui) return;
     storyEndingButtons();
     try {
-      if (e.expr) flashExpression(e.expr, 2600);
+      if (e.expr) flashStoryExpr(e.expr, 2600);
       /* 剧情模式下不冒气泡（对话框已经承载文本） */
     } catch { /* ignore */ }
   });
@@ -11039,6 +11379,7 @@ function startStoryMode(pos, chapterId) {
     past: [],
     expr: (saved && typeof saved.expr === 'string') ? saved.expr : null,
     bg: (saved && typeof saved.bg === 'string') ? saved.bg : null,
+    reply: (saved && saved.reply && typeof saved.reply.text === 'string') ? saved.reply : null,
   };
   storySetExpr(story.expr || '');
   storySetBg(story.bg || '');
@@ -11059,6 +11400,7 @@ function startStoryMode(pos, chapterId) {
   try { if (statusEl) statusEl.style.display = 'none'; } catch { /* ignore */ }
   applyStoryFont();
   if (story.done) storyEnding(story.ending);
+  else if (story.reply) { storyType(story.reply.text, () => storyBuildChoices(), true); }
   else storyNode(story.node, saved && saved.page);
   // 单人剧情：不再自动切多人剧场 / 不显示第二模型（进入多人剧场只走「多人剧场」入口）
   console.log('[story] enter pos=' + story.pos + ' node=' + story.node);

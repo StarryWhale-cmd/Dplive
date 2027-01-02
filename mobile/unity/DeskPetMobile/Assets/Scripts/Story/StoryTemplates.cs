@@ -14,7 +14,7 @@ namespace DeskPet.Story
             var sb = new StringBuilder(2048);
             sb.AppendLine("// 剧本格式速查：// 开头的行是注释；指令顶格、不要加反斜杠；文件保存为 UTF-8");
             sb.AppendLine("// @段名 开一段；--- 分屏；#expr 表情（空=清除、不写=沿用）；#bg 场景图（同语义）");
-            sb.AppendLine("// 节点 #expr 可写 preset:预设名（仅节点级，只应用预设数值参数，不播放预设动作/表情）");
+            sb.AppendLine("// 节点保持、选项/结局闪一下均可用 preset:预设名（只应用预设数值参数，不播放预设动作/表情）");
             sb.AppendLine("// > 选项文字 | 羁绊 | 表情 | 她的台词 | 下一段（后四段可省略，下一段必须填）");
             sb.AppendLine("// -> 下一段/end/end:结局id；#ending 结局id 标题 | 表情 | 台词；文本里的「」会驱动口型");
             sb.AppendLine("#title 我的章节");
@@ -56,7 +56,7 @@ namespace DeskPet.Story
             sb.AppendLine("    \"text 可以是字符串或字符串数组（多屏，点完最后一屏才出选项/走 next）\",");
             sb.AppendLine("    \"choices 可选；bond 可负、缺省 0；next 必填，可写节点 id / end / end:结局id\",");
             sb.AppendLine("    \"node.next 可选：不写按节点书写顺序接下一段；最后节点不写按 goodAt 走 good/normal\",");
-            sb.AppendLine("    \"node.expr 可选且持续保持：不写=沿用，空字符串=清除，非空=设置；可写 preset:预设名（仅节点级，只应用数值参数，不播放预设动作/表情）；选项/结局 expr 只闪一下\",");
+            sb.AppendLine("    \"node.expr 可选且持续保持：不写=沿用，空字符串=清除，非空=设置；可写 preset:预设名（只应用数值参数，不播放预设动作/表情）；选项/结局 expr 只闪一下，也可写 preset:预设名（同样只应用数值参数，不播放预设动作/表情）\",");
             sb.AppendLine("    \"node.bg 可选场景图名：不写=沿用，空字符串=清除，非空=切换（缺图回退默认背景）\",");
             sb.AppendLine("    \"endings 必填；建议保留 good/normal 作默认兜底；未知字段（例如 _说明）会被忽略\"");
             sb.AppendLine("  ],");
@@ -108,7 +108,7 @@ namespace DeskPet.Story
             sb.AppendLine("可用表情：" + (string.IsNullOrEmpty(expressionList) ? "（见模型表情列表，可写「标签 / 原名」）" : expressionList));
             if (presetNames != null && presetNames.Count > 0)
             {
-                sb.AppendLine("节点保持表情还可写 preset:预设名（仅节点级；只应用预设数值参数，不播放预设动作/表情）："
+                sb.AppendLine("节点保持、选项/结局闪一下均可用 preset:预设名（只应用预设数值参数，不播放预设动作/表情）："
                     + string.Join("、", presetNames));
             }
             return sb.ToString();

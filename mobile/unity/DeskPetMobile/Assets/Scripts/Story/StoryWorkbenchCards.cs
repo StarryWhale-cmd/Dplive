@@ -142,10 +142,10 @@ namespace DeskPet.Story
                 new Color(0.09f, 0.11f, 0.155f, 1f));
             var font = _workbenchFont();
             GetWbLabel(card, "标题", 20, 16, 10, 220, 30);
-            _workbenchTitleInput = WbInput(card, "WbTitleInput", _workbenchDraft.Title, 27, false,
+            _workbenchTitleInput = RegisterWorkbenchTextInput(WbInput(card, "WbTitleInput", _workbenchDraft.Title, 27, false,
                 40f, 70f, 16f, 16f,
                 v => { if (_workbenchDraft != null) { _workbenchDraft.Title = v ?? string.Empty; MarkWorkbenchDirty(); } },
-                v => { if (_workbenchDraft != null) { _workbenchDraft.Title = v ?? string.Empty; RefreshWorkbenchHeaderInfo(); } });
+                v => { if (_workbenchDraft != null) { _workbenchDraft.Title = v ?? string.Empty; RefreshWorkbenchHeaderInfo(); } }));
 
             var left = WbHalfRect(card, "WbStartCol", 126f, 104f, false, 16f, 10f);
             var startLabel = GetWbLabel(left, "起始段", 20, 0f, 0f, 160f, 30f);
@@ -226,7 +226,7 @@ namespace DeskPet.Story
                     var measuredHeight = MeasureWorkbenchPageHeight(node.Pages[p], 24);
                     var pageHeight = Mathf.Clamp(measuredHeight, WorkbenchPageMinHeight, WorkbenchPageMaxHeight);
                     var pageOverflow = measuredHeight > WorkbenchPageMaxHeight + 0.5f;
-                    var pageInput = WbInput(pageBlock, "WbPageInput_" + index + "_" + p, node.Pages[p] ?? string.Empty,
+                    var pageInput = RegisterWorkbenchTextInput(WbInput(pageBlock, "WbPageInput_" + index + "_" + p, node.Pages[p] ?? string.Empty,
                         24, true, pageCursor, pageHeight, 12f, 12f,
                         v =>
                         {
@@ -242,7 +242,7 @@ namespace DeskPet.Story
                             if (cardIndex >= _workbenchDraft.Nodes.Count) return;
                             var n = _workbenchDraft.Nodes[cardIndex];
                             if (n != null && pageIndex < n.Pages.Count) n.Pages[pageIndex] = v ?? string.Empty;
-                        });
+                        }));
                     pageCursor += pageHeight + 8f;
                     if (pageOverflow)
                     {
@@ -252,8 +252,6 @@ namespace DeskPet.Story
                         pageCursor += 72f;
                     }
                     var compactTop = pageCursor;
-                    WbNeutralButtonAt(pageBlock, "WbQuote_" + index + "_" + p, "「」台词", 12f, compactTop, 150f, 64f,
-                        () => ApplyWorkbenchQuote(cardIndex, pageIndex, pageInput), 21);
                     if (node.Pages.Count > 1)
                     {
                         WbNeutralButtonAt(pageBlock, "WbPageDelete_" + index + "_" + p, "删除此屏", 172f,
@@ -364,10 +362,10 @@ namespace DeskPet.Story
             WbStretchLabel(card, "WbChoiceLabelTitle_" + nodeIndex + "_" + choiceIndex,
                 "选项文字", 19, font, local, 28f, 12f, 12f).color = new Color(0.60f, 0.68f, 0.82f, 1f);
             local += 30f;
-            WbInput(card, "WbChoiceLabel_" + nodeIndex + "_" + choiceIndex, choice.Label ?? string.Empty,
-                23, false, local, 66f, 12f, 12f,
+            RegisterWorkbenchTextInput(WbInput(card, "WbChoiceLabel_" + nodeIndex + "_" + choiceIndex,
+                choice.Label ?? string.Empty, 23, false, local, 66f, 12f, 12f,
                 v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 0, v),
-                v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 0, v));
+                v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 0, v)));
             local += 78f;
 
             var bondCol = WbHalfRect(card, "WbChoiceBondCol_" + nodeIndex + "_" + choiceIndex,
@@ -400,10 +398,10 @@ namespace DeskPet.Story
             WbStretchLabel(card, "WbChoiceSayTitle_" + nodeIndex + "_" + choiceIndex,
                 "她的台词", 19, font, local, 28f, 12f, 12f).color = new Color(0.60f, 0.68f, 0.82f, 1f);
             local += 30f;
-            WbInput(card, "WbChoiceSay_" + nodeIndex + "_" + choiceIndex, choice.Say ?? string.Empty,
-                23, false, local, 66f, 12f, 12f,
+            RegisterWorkbenchTextInput(WbInput(card, "WbChoiceSay_" + nodeIndex + "_" + choiceIndex,
+                choice.Say ?? string.Empty, 23, false, local, 66f, 12f, 12f,
                 v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 2, v),
-                v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 2, v));
+                v => SetWorkbenchChoiceField(nodeIndex, choiceIndex, 2, v)));
             local += 78f;
 
             WbStretchLabel(card, "WbChoiceNextTitle_" + nodeIndex + "_" + choiceIndex,
@@ -493,8 +491,9 @@ namespace DeskPet.Story
                 WbStretchLabel(card, "WbEndingTitleTitle_" + index, "标题", 19, font, cursor, 28f, 20f, 20f)
                     .color = new Color(0.60f, 0.68f, 0.82f, 1f);
                 cursor += 30f;
-                WbInput(card, "WbEndingTitle_" + index, ending.Title ?? string.Empty, 23, false, cursor, 66f, 20f, 20f,
-                    v => SetWorkbenchEndingField(cardIndex, 1, v), v => SetWorkbenchEndingField(cardIndex, 1, v));
+                RegisterWorkbenchTextInput(WbInput(card, "WbEndingTitle_" + index, ending.Title ?? string.Empty,
+                    23, false, cursor, 66f, 20f, 20f,
+                    v => SetWorkbenchEndingField(cardIndex, 1, v), v => SetWorkbenchEndingField(cardIndex, 1, v)));
                 cursor += 78f;
 
                 WbStretchLabel(card, "WbEndingExprTitle_" + index, "表情（闪一下）", 19, font, cursor, 28f, 20f, 20f)
@@ -507,15 +506,17 @@ namespace DeskPet.Story
                 WbStretchLabel(card, "WbEndingSayTitle_" + index, "台词", 19, font, cursor, 28f, 20f, 20f)
                     .color = new Color(0.60f, 0.68f, 0.82f, 1f);
                 cursor += 30f;
-                WbInput(card, "WbEndingSay_" + index, ending.Say ?? string.Empty, 23, false, cursor, 66f, 20f, 20f,
-                    v => SetWorkbenchEndingField(cardIndex, 4, v), v => SetWorkbenchEndingField(cardIndex, 4, v));
+                RegisterWorkbenchTextInput(WbInput(card, "WbEndingSay_" + index, ending.Say ?? string.Empty,
+                    23, false, cursor, 66f, 20f, 20f,
+                    v => SetWorkbenchEndingField(cardIndex, 4, v), v => SetWorkbenchEndingField(cardIndex, 4, v)));
                 cursor += 78f;
 
                 WbStretchLabel(card, "WbEndingTextTitle_" + index, "正文", 19, font, cursor, 28f, 20f, 20f)
                     .color = new Color(0.60f, 0.68f, 0.82f, 1f);
                 cursor += 30f;
-                WbInput(card, "WbEndingText_" + index, ending.Text ?? string.Empty, 23, true, cursor, 150f, 20f, 20f,
-                    v => SetWorkbenchEndingField(cardIndex, 3, v), v => SetWorkbenchEndingField(cardIndex, 3, v));
+                RegisterWorkbenchTextInput(WbInput(card, "WbEndingText_" + index, ending.Text ?? string.Empty,
+                    23, true, cursor, 150f, 20f, 20f,
+                    v => SetWorkbenchEndingField(cardIndex, 3, v), v => SetWorkbenchEndingField(cardIndex, 3, v)));
                 cursor += 162f;
                 height = cursor;
             }

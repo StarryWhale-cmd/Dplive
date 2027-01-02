@@ -101,6 +101,14 @@ namespace DeskPet
             return Math.Min(TalkFixedMaxSec, Math.Max(TalkFixedMinSec, sec));
         }
 
+        /// <summary>剧情台词/选项 say 口型时长：固定秒数或字数÷口型频率；无可见字符返回 0。</summary>
+        public static float StorySecondsForText(string text, float mouthRate, bool fixedOn, float fixedSec)
+        {
+            if (VisibleCharCount(text) <= 0) return 0f;
+            if (fixedOn) return ClampTalkFixedSec(fixedSec);
+            return SecondsForText(text, mouthRate);
+        }
+
         public static float ClampRate(float mouthRate)
         {
             if (float.IsNaN(mouthRate) || float.IsInfinity(mouthRate))

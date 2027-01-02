@@ -1449,7 +1449,8 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
         /id="storyWbTextModal"/, /id="storyWbTextArea"/,
         /id="storyWbTplModal"/, /id="storyWbChModal"/, /id="storyWbChList"/,
         /function storyWbUndo\(/, /function storyWbRedo\(/, /function wbPushUndo\(/, /function wbPreEdit\(/, /function storyWbResetUndo\(/,
-        /function wbApplyQuote\(/, /「」台词/, /id="storyWbTextQuote"/, /wbApplyQuote\(ta, \(\) => wbPushUndo\(true\)/,
+        /function wbApplyQuote\(/, /「」台词/, /id="storyWbTextQuote"/, /const quoteBtn = wbBtn\('「」台词'/,
+        /wbIsQuoteTarget\(ae\) \? ae : ta/, /target\.dispatchEvent\(new Event\('input'/,
         /let storyPresetVals = null;/, /function storyPresetPartsRaw\(/, /function storyResolveExpr\(/, /function applyStoryPresetVals\(/,
         /applyStoryPresetVals\(core, mouthBusy\)/, /只保持参数值、不播放动作/, /预设 · ' \+ n/, /preset:预设名/,
         /function storyWbTextOpen\(/, /function storyWbTextLoad\(/, /function storyWbTextCopy\(/, /function storyWbDraftText\(/,
@@ -1555,6 +1556,99 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
         return true;
       } catch { return false; }
     })());
+    ok('剧情工作台：「」台词按钮作用于当前聚焦文本框（选项/结局台词，不误插到第一屏）', (() => {
+      const need = [
+        /function wbIsQuoteTarget\(/,
+        /wbIsQuoteTarget\(ae\) \? ae : ta/,
+        /quoteBtn\.addEventListener\('mousedown', \(e\) => \{ try \{ e\.preventDefault\(\); \} catch \{ \/\* ignore \*\/ \} \}\);/,
+        /target\.dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/,
+        /焦点在选项\/结局台词栏时作用于该栏/,
+      ];
+      if (!need.every((re) => re.test(appSrc))) return false;
+      try {
+        const src = appSrc.slice(appSrc.indexOf('function wbIsQuoteTarget'), appSrc.indexOf('/** 台词引号快捷插入'));
+        const sb = { storyUi: {}, document: {} };
+        const fn = new Function('storyUi', src + '; return wbIsQuoteTarget;')({ wb: {} });
+        const fake = (tag, type) => ({ tagName: tag, type, closest: (sel) => (sel === '#storyWorkbench' ? {} : null) });
+        if (!fn(fake('TEXTAREA'))) return false;
+        if (!fn(fake('INPUT', 'text'))) return false;
+        if (fn(fake('INPUT', 'number'))) return false;
+        if (fn({ tagName: 'DIV' })) return false;
+        if (fn(null)) return false;
+        return true;
+      } catch (e) { return false; }
+    })());
+    ok('剧情：选项/结局表情支持预设（下拉含预设；临时闪预设与节点保持合并，眼睛不乘两次）', (() => {
+      if (!/let storyFlashPreset = null;/.test(appSrc) || !/function flashStoryExpr\(/.test(appSrc)) return false;
+      const bi = appSrc.indexOf('function wbExprOptions');
+      const be = appSrc.indexOf('function wbBgOptions', bi);
+      if (bi < 0 || be < 0) return false;
+      const wsrc = appSrc.slice(bi, be);
+      // 预设追加不能只在 keep=true（节点保持）时生效，否则选项/结局仍没有预设
+      if (/if\s*\(keep\)\s*\{[^}]*预设/.test(wsrc)) return false;
+      try {
+        const wb = new Function('wbExprNames', 'wbExprLabel', 'tunePresets',
+          wsrc + '; return { wbExprOptions };')(
+          () => ['脸红'], (n) => n, { 惊: {}, 吐舌头: {} });
+        const opts = wb.wbExprOptions(false);
+        if (!opts.some((o) => o.value === 'preset:惊' && o.label === '预设 · 惊')) return false;
+        if (opts.some((o) => o.value === '__keep')) return false;
+        const src = 'let storyPresetVals = null, storyFlashPreset = null;\n' +
+          appSrc.slice(appSrc.indexOf('function storyPresetPartsRaw'), appSrc.indexOf('/** 解析剧情 expr')) +
+          appSrc.slice(appSrc.indexOf('function storyResolveExpr'), appSrc.indexOf('function storySetExpr'));
+        let t = 1000;
+        const flashes = [];
+        const api = new Function('tunePresets', 'resolveExprName', 'presetParts', 'flashExpression', 'performance',
+          src + '; return { storyResolveExpr, flashStoryExpr, applyStoryPresetVals, setNode: (v) => { storyPresetVals = v; }, getFlash: () => storyFlashPreset };')(
+          { 惊: { vals: { ParamEyeLOpen: 0.5, ParamAngleZ: 5 } }, 吐舌头: { vals: { ParamEyeLOpen: 0.5, ParamAngleZ: 9, TongueOut: 1 } } },
+          (n) => (n === '脸红' ? '脸红' : ''),
+          (p) => ({ vals: p.vals, motion: p.motion }),
+          (n, ms) => flashes.push([n, ms]),
+          { now: () => t });
+        if (api.storyResolveExpr('preset:惊').kind !== 'preset') return false;
+        if (api.storyResolveExpr('脸红').kind !== 'expr') return false;
+        if (!api.flashStoryExpr('脸红', 2400) || flashes.length !== 1) return false;
+        if (!api.flashStoryExpr('preset:惊', 2400) || flashes.length !== 1 || !api.getFlash()) return false;
+        const vals = { ParamEyeLOpen: 1, ParamAngleZ: 0, TongueOut: 0 };
+        const core = {
+          getParameterIndex: (id) => (id in vals ? Object.keys(vals).indexOf(id) : -1),
+          getParameterValueByIndex: (i) => vals[Object.keys(vals)[i]],
+          setParameterValueByIndex: (i, v) => { vals[Object.keys(vals)[i]] = v; },
+        };
+        api.setNode({ name: '吐舌头', vals: { ParamEyeLOpen: 0.5, ParamAngleZ: 9, TongueOut: 1 } });
+        api.applyStoryPresetVals(core, false);
+        if (Math.abs(vals.ParamEyeLOpen - 0.5) > 1e-6) return false;  // 只乘一次，不是 0.25
+        if (vals.TongueOut !== 1) return false;                        // 节点独有参数保留
+        if (Math.abs(vals.ParamAngleZ - 5) > 1e-6) return false;       // 临时预设优先
+        t = 4000;
+        vals.ParamEyeLOpen = 1; vals.ParamAngleZ = 0; vals.TongueOut = 0;
+        api.applyStoryPresetVals(core, false);
+        if (api.getFlash()) return false;
+        if (Math.abs(vals.ParamEyeLOpen - 0.5) > 1e-6) return false;  // 闪完回到节点预设
+        if (Math.abs(vals.ParamAngleZ - 9) > 1e-6 || vals.TongueOut !== 1) return false;
+        return true;
+      } catch (e) { return false; }
+    })());
+    ok('剧情：分支选项「她的台词」选后先显示回复再进入下一段/结局（存档/回退清理）', (() => {
+      const need = [
+        /story\.reply = \{ text: say, next \}/,
+        /storyType\(say, \(\) => storyBuildChoices\(\), true\)/,
+        /function storyChoiceReplyDone\(\)/,
+        /if \(story\.reply\) \{\s*\n\s*if \(!story\.shown\) \{ storyFinishTyping\(\); return true; \}\s*\n\s*return storyChoiceReplyDone\(\);/,
+        /reply: story\.reply \|\| null/,
+        /else if \(story\.reply\) \{ storyType\(story\.reply\.text, \(\) => storyBuildChoices\(\), true\); \}/,
+        /const next = story\.reply\.next;/,
+        /story\.reply = null;/,
+        /if \(story\.reply\) \{\s*\n\s*const row = document\.createElement\('div'\);/,
+        /b\.textContent = '继续 ▸'/,
+      ];
+      if (!need.every((re) => re.test(appSrc))) return false;
+      // 选择后不再直接跳走：带 say 的选项必须走 reply + storyType，而不是直接 storyNode
+      const choose = appSrc.slice(appSrc.indexOf('function storyChoose'), appSrc.indexOf('function storyChoiceReplyDone'));
+      if (!/if \(say\)[\s\S]{0,400}storyType\(say/.test(choose)) return false;
+      if (!/story\.reply = \{ text: say, next \};/.test(choose)) return false;
+      return true;
+    })());
     ok('剧情：导入支持 JSON + 剧本格式（txt/md）',
       /function storyParseDsl\(/.test(appSrc) && /\.txt,\.md/.test(appSrc) && /#ending/.test(appSrc));
     ok('剧情：线性推进 + 分支点才有选项（text 多屏 / 默认顺序 / next / 点任意处继续）',
@@ -1606,6 +1700,23 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
       /if \(talkFixedOn\) return Math\.round/.test(appSrc) &&
       /const ms = \(n \/ 4\.5\) \* 1000;/.test(appSrc) &&
       /talkFixedOn: false/.test(fs.readFileSync(path.join(ROOT, 'renderer', 'ui-store.js'), 'utf8')));
+    ok('剧情口型：按说话时长（固定/自动 4.5 字每秒）而非打字速度；选项台词整句出声', (() => {
+      const need = [
+        /function storyType\(text, done, speakAll\)/,
+        /if \(speakAll\) \{\s*\n\s*if \(!isSilentText\(text\)\) quoteRanges\.push\(\{ start: 0, end: String\(text\)\.length, ms: talkMsForText\(text\)/,
+        /quoteRanges\.push\(\{ start: mq\.index, end: mq\.index \+ mq\[0\]\.length, ms: talkMsForText\(mq\[1\]\)/,
+        /talkingUntil = 0;\s*\n\s*story\.shown = false;/,
+        /if \(!q\.started && i >= q\.start - 2\)/,
+        /storyType\(say, \(\) => storyBuildChoices\(\), true\)/,
+        /storyType\(story\.reply\.text, \(\) => storyBuildChoices\(\), true\)/,
+        /剧情「」台词和选项台词生效/,
+      ];
+      if (!need.every((re) => re.test(appSrc))) return false;
+      if (/performance\.now\(\) \+ 140/.test(appSrc)) return false;
+      // 打字间隔仍为 18ms/2 字（只影响显示速度），但说话时长不得再以它为准
+      if (!/storyTypeTimer = setInterval\([\s\S]{0,1400}\}, 18\);/.test(appSrc)) return false;
+      return true;
+    })());
     ok('省略号/纯标点不出声（isSilentText）',
       /function isSilentText\(/.test(appSrc) && /if \(!isSilentText\(text\)\)/.test(appSrc) &&
       /isSilentText\(mq\[1\]\)/.test(appSrc));
@@ -1675,6 +1786,53 @@ ok('使用说明渲染支持有序列表', /inOl/.test(appjs) && /#helpBody ol/.
       /multiSessionsInit/.test(appSrc) && /multiNewSession/.test(appSrc) && /multiSwitchSession/.test(appSrc) &&
       /multiExportSession/.test(appSrc) && /multiImportData/.test(appSrc) &&
       /id="chatSessBtn"/.test(appSrc) && /id="multiSessSel"/.test(appSrc) && /chatSessHistKey/.test(appSrc));
+    ok('聊天头像：双方圆形头像/选图/清除（按会话保存；默认字标）', (() => {
+      const need = [
+        /id="chatAvatarCharPick"/, /id="chatAvatarUserPick"/,
+        /id="chatAvatarCharPreview"/, /id="chatAvatarUserPreview"/,
+        /id="chatAvatarCharClear"/, /id="chatAvatarUserClear"/,
+        /function chatAvatarEl\(/, /function chatAvatarGlyph\(/, /function chatSetAvatarFromFile\(/, /function chatRefreshAvatarUi\(/,
+        /desk-pet:chat\.avatar\.user/, /KV\.get\(chatKey\('avatar'\)\)/, /chatSessCfg\.avatarUser = v; else chatSessCfg\.avatarChar = v/,
+        /const avatarFile = document\.createElement\('input'\)/, /c\.width = c\.height = 160/, /toDataURL\('image\/jpeg', 0\.86\)/,
+        /if \(role === 'user'\) \{ row\.appendChild\(b\); row\.appendChild\(avatar\); \}/,
+        /else \{ row\.appendChild\(avatar\); row\.appendChild\(b\); \}/,
+      ];
+      if (!need.every((re) => re.test(appSrc))) return false;
+      try {
+        const src = appSrc.slice(appSrc.indexOf('function chatAvatarGlyph'), appSrc.indexOf('function chatAvatarSrc'));
+        const fn = new Function('chatSessCfg', 'modelFileName', 'Array', src + '; return chatAvatarGlyph;');
+        if (fn({ name: '大肥鱼' }, '大肥鱼', Array)(false) !== '大') return false;
+        if (fn({ name: '' }, '大肥鱼', Array)(false) !== '大') return false;
+        if (fn({}, '', Array)(false) !== '她') return false;
+        if (fn({}, '', Array)(true) !== '我') return false;
+        return true;
+      } catch (e) { return false; }
+    })());
+    ok('聊天设置按会话独立：人设/背景/头像/API/动作开关随会话保存并迁移旧共享配置', (() => {
+      const need = [
+        /let chatSessCfg = null;/,
+        /function chatSessCfgKey\(/, /function chatSessCfgLoad\(/, /function chatSessCfgSave\(/,
+        /function chatSessCfgMigrateAll\(/, /function chatSessCfgApplyUi\(/, /function chatSessApi\(/,
+        /cfg\.avatarChar = legacyAvatarChar/, /cfg\.api = legacyApi/, /cfg\.exprOn = chatExprOn/,
+        /新会话复制当前会话的设置作为起点/, /Object\.assign\(chatDefaultSessCfg\(\), chatSessCfg \? JSON\.parse\(JSON\.stringify\(chatSessCfg\)\) : \{\}\)/,
+        /chatSessCfgLoad\(\);\s*\/\/ 切回会话时恢复它自己的人设\/背景\/头像\/API/,
+        /chatSessCfgApplyUi\(\);/,
+        /KV\.del\(chatSessCfgKey\(id\)\)/,
+        /const api = chatSessApi\(\);\s*\n\s*const r = await llmChat\(msgs, \{ baseUrl: api\.baseUrl, apiKey: api\.apiKey, model: api\.model \}\)/,
+        /if \(chatSessCfg\.freePrompt\) return String\(chatSessCfg\.freePrompt\)/,
+        /const api = chatSessApi\(\);\s*\n\s*q\('#chatApiBase'\)\.value = api\.baseUrl/,
+        /chatSessCfg\.api = \{\s*\n\s*baseUrl:/,
+        /chatSessCfg\.bg = b\.dataset\.chatbg/,
+        /if \(chatSessCfg\) chatSessCfg\.exprOn = chatExprOn;/,
+        /chatSessCfg\.avatarChar/,
+        /chatSessCfgKey\(id\), JSON\.stringify\(cfg\)/,
+      ];
+      if (!need.every((re) => re.test(appSrc))) return false;
+      // 单聊/多人的配置变量不能混用：单聊提示词只读会话级配置
+      const prompt = appSrc.slice(appSrc.indexOf('function chatSystemPrompt'), appSrc.indexOf('function chatBuildUi'));
+      if (/chatCfg\./.test(prompt) || !/chatSessCfg\./.test(prompt)) return false;
+      return true;
+    })());
     ok('会话重命名：聊天/剧场标题可改（空名拒绝、手动改名后不被首句覆盖）',
       /chatRenameSession/.test(appSrc) && /multiRenameSession/.test(appSrc) && /s\.renamed = true/.test(appSrc) &&
       /!s\.renamed/.test(appSrc) && /id="multiSessRenameBtn"/.test(appSrc) && /ren\.textContent = '重命名'/.test(appSrc) &&
